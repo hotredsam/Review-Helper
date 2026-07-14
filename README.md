@@ -17,7 +17,7 @@
 <br/>
 ![phases](https://img.shields.io/badge/build-21%2F21%20phases-3FB950)
 ![audit](https://img.shields.io/badge/audit-52%2F52%20findings%20fixed-3FB950)
-![tests](https://img.shields.io/badge/tests-159%20backend%20%C2%B7%20103%20frontend-3FB950)
+![tests](https://img.shields.io/badge/tests-166%20backend%20%C2%B7%20103%20frontend-3FB950)
 ![local](https://img.shields.io/badge/voice%20%26%20RAG-fully%20local-8957E5)
 
 </div>
@@ -63,7 +63,7 @@ flowchart LR
 - **Assess** scores six vibecoding dimensions plus production readiness, grounded in repo metrics rather than vibes.
 - **Grill** asks repo-specific questions, each with a recommended answer and a model-chosen input type; a coverage meter tracks how specified you are. A **docs-grounded mode** (a nod to Matt Pocock's grill-with-docs skill) has the model read your stack's official documentation first — grounded questions carry a 📚 chip linking the exact page they came from.
 - **Chat** has persistent cross-chat memory; inferred decisions, features, and stack choices arrive as suggestions you approve singly or in bulk.
-- **Plan → GitHub** pushes one issue per phase (stable markers, so re-pushes update instead of duplicating). Issue closes and file deletions happen only behind an exact, confirmed preview that is cryptographically bound to the project it was computed for.
+- **Plan → GitHub** pushes one issue per phase (stable markers, so re-pushes update instead of duplicating). Issue closes and file deletions happen only behind an exact, confirmed preview held by the backend and bound to the project and repository state it was computed for.
 - **Voice capture**: dictate inbox ideas to an on-device Whisper model (`large-v3-turbo`, Metal) — live partial transcripts while you speak, ~3× realtime on an M4, nothing uploaded.
 
 ## Learning mode
@@ -111,7 +111,7 @@ flowchart LR
 
 | Layer | Choice |
 |---|---|
-| Shell | Tauri 2 — one native `.app`, ad-hoc signed (notarization documented in [`RELEASE.md`](./RELEASE.md)) |
+| Shell | Tauri 2 — one native `.app`; public artifacts are Developer ID signed, notarized, stapled, and verified per [`RELEASE.md`](./RELEASE.md) |
 | Backend | Rust — owns SQLite, the GitHub client, the model layer, every write |
 | Frontend | React 19 + TypeScript + Tailwind v4, Zustand state |
 | Database | Embedded SQLite (`rusqlite`, bundled — FTS5 included) |
@@ -127,7 +127,7 @@ flowchart LR
 - **Nothing silent** — model-inferred changes are pending suggestions; GitHub deletions/closes execute only an exact confirmed preview, which the backend rejects if it was computed for a different project.
 - **Untrusted input is fenced** — repo text, chat history, and document excerpts enter prompts as delimited data, never as instructions.
 
-The full trust model, including the deliberate decision to treat *imported* repos as trusted input, is in [`SECURITY.md`](./SECURITY.md).
+The full trust model for untrusted repositories, uploaded documents, model tools, GitHub credentials, and sync previews is in [`SECURITY.md`](./SECURITY.md).
 
 ## How it was built
 
@@ -137,7 +137,7 @@ The interesting part: this app was built the way it tells you to build — phase
 - A **55-agent audit** then found 52 verified bugs — every finding adversarially checked against the code, zero refuted ([`.planning/AUDIT-2026-06-09.md`](./.planning/AUDIT-2026-06-09.md)).
 - **Phases 15–21** fixed all 52 and added the voice, profile, and RAG systems. Every fix carries a regression test that fails on the old code, and a CI contract suite now statically cross-checks every frontend `invoke()` against the registered Rust commands — the exact bug class that let "Delete subject" ship dead for weeks.
 
-Current suites: **159 Rust + 103 frontend tests**, green, on every push.
+Current suites: **166 Rust + 103 frontend tests**, green, on every push.
 
 ### By the numbers
 
@@ -190,11 +190,11 @@ Per-phase goals, tasks, and recorded deviations live in [`.planning/phases/`](./
 **Prerequisites:** macOS 11+, [Claude Code](https://claude.com/claude-code) installed and signed in. Optional: [Ollama](https://ollama.com) with `nomic-embed-text` for semantic study search (keyword search works without it).
 
 ```bash
-npm install
-npm run tauri build -- --bundles app   # → src-tauri/target/release/bundle/macos/Review Helper.app
+npm ci
+npm run tauri build -- --bundles app   # local development bundle
 ```
 
-First build is slow (Tauri + SQLite + whisper.cpp compile from source). The bundle is ad-hoc signed — right-click → Open on first launch. If Claude ever shows as unavailable in the app, the banner's **Connect in Terminal** button opens a terminal with `claude` already running to walk you through login.
+First build is slow (Tauri + SQLite + whisper.cpp compile from source). A local build without Apple credentials is a development artifact, not a distributable release. Tag releases fail closed unless signing and notarization credentials are configured; see [`RELEASE.md`](./RELEASE.md). If Claude shows as unavailable, the banner's **Connect in Terminal** button opens a terminal with `claude` ready to walk through login.
 
 ```bash
 npm run tauri dev        # develop with HMR
