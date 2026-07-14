@@ -1,48 +1,56 @@
-# Release: sign, notarize, package (macOS)
+# Releasing Review Helper for macOS
 
-Review Helper ships as a signed + notarized `.app`/`.dmg` so it launches on a
-clean Mac without Gatekeeper warnings. The config is wired; the actual signing
-needs **your Apple Developer credentials** (a "Developer ID Application"
-certificate), which can't be committed.
+Public artifacts must be Developer ID signed, notarized by Apple, stapled, and
+verified. Unsigned or ad-hoc artifacts are development builds and must never be
+attached to a public release.
 
-## One-time
-1. Enroll in the Apple Developer Program; create a **Developer ID Application**
-   certificate and install it in your login keychain.
-2. Create an app-specific password for your Apple ID (appleid.apple.com).
+## One-time repository setup
 
-## Step 1 — code-sign (Tauri)
-Set the signing identity, then build. Tauri **code-signs** the `.app` with the
-hardened runtime (`src-tauri/entitlements.plist`). It does **NOT** notarize.
+Export the **Developer ID Application** certificate as a password-protected
+`.p12`, then add these GitHub Actions repository secrets:
 
-```sh
-export APPLE_SIGNING_IDENTITY="Developer ID Application: <Your Name> (<TEAMID>)"
-npm run tauri build
-```
+- `APPLE_CERTIFICATE` — base64-encoded `.p12` contents
+- `APPLE_CERTIFICATE_PASSWORD` — the `.p12` export password
+- `APPLE_SIGNING_IDENTITY` — full `Developer ID Application: … (TEAMID)` identity
+- `APPLE_ID` — the Apple account used for notarization
+- `APPLE_PASSWORD` — an app-specific password, not the account password
+- `APPLE_TEAM_ID` — the ten-character Developer Team ID
 
-The signed (un-notarized) artifacts land in
-`src-tauri/target/release/bundle/{macos,dmg}/`.
-
-## Step 2 — notarize + staple (manual)
-Submit the build to Apple, wait for approval, then staple the ticket so it
-passes Gatekeeper offline:
+Generate the certificate value without line wrapping:
 
 ```sh
-APP="src-tauri/target/release/bundle/macos/Review Helper.app"
-ditto -c -k --keepParent "$APP" /tmp/ReviewHelper.zip   # notarytool wants an archive
-xcrun notarytool submit /tmp/ReviewHelper.zip \
-  --apple-id "you@example.com" \
-  --password "<app-specific-password>" \
-  --team-id "<TEAMID>" \
-  --wait
-xcrun stapler staple "$APP"
+openssl base64 -A -in DeveloperIDApplication.p12 -out certificate-base64.txt
 ```
 
-## Verify (on a clean Mac)
+Never commit the certificate, its password, or Apple credentials.
+
+## Automated release
+
+1. Update and commit the version in `package.json`, `src-tauri/Cargo.toml`, and
+   `src-tauri/tauri.conf.json`.
+2. Run the full local verification suite.
+3. Push a matching annotated tag such as `v0.2.0`.
+4. The Release workflow builds the `.app` and `.dmg`. Tauri imports the
+   certificate, applies the hardened-runtime signature, submits the artifacts
+   to Apple, waits for notarization, and staples the tickets.
+5. `scripts/verify-macos-release.sh` rejects the build unless `codesign`,
+   `stapler`, and Gatekeeper assessments all pass. It then creates the ZIP and
+   `SHA256SUMS`.
+6. Inspect the generated draft GitHub release and publish it only after a clean
+   Mac install-and-launch smoke test.
+
+The workflow deliberately fails when any credential is missing. It does not
+publish an unsigned fallback.
+
+## Local credential-holder build
+
+The same Tauri path can be run locally with all six environment variables set:
+
 ```sh
-spctl -a -vvv "Review Helper.app"      # should say: accepted, source=Notarized Developer ID
-codesign --verify --deep --strict --verbose=2 "Review Helper.app"
+npm ci
+npm run tauri build -- --bundles app,dmg
+scripts/verify-macos-release.sh v0.2.0
 ```
 
-> Note: the maintainer ran everything up to this point; the final sign +
-> notarize step requires the Apple Developer ID certificate above and was left
-> for the credential holder to run.
+The final verification must report a Developer ID authority, hardened runtime,
+valid staple, and Gatekeeper acceptance for both the app and disk image.
