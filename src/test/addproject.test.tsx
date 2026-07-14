@@ -29,6 +29,7 @@ vi.mock("../api/projects", () => ({
 import { useProjectStore } from "../store/projectStore";
 import { useGithubStore } from "../store/githubStore";
 import { NewProjectDialog } from "../components/NewProjectDialog";
+import { importRepo as importRepoApi } from "../api/projects";
 
 const repo = {
   full_name: "hotredsam/Review-Helper",
@@ -54,6 +55,7 @@ describe("projectStore GitHub paths", () => {
   it("importRepo / linkUrl / createRepo each add and activate a project", async () => {
     const a = await useProjectStore.getState().importRepo(repo);
     expect(a.id).toBe(3);
+    expect(vi.mocked(importRepoApi)).toHaveBeenCalledWith("hotredsam/Review-Helper");
     expect(useProjectStore.getState().activeProjectId).toBe(3);
 
     const b = await useProjectStore.getState().linkUrl("https://github.com/o/r");

@@ -7,6 +7,68 @@ use std::process::Command;
 
 const ASKPASS: &str = "git-askpass.sh";
 
+fn validate_repo_component(value: &str, label: &str) -> Result<(), String> {
+    if value.is_empty()
+        || value.len() > 100
+        || matches!(value, "." | "..")
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(format!("Invalid GitHub {label}."));
+    }
+    Ok(())
+}
+
+/// Accept only canonical HTTPS GitHub repository URLs before a credential is
+/// made available to Git. This deliberately rejects redirects, user-info,
+/// alternate hosts, ports, query strings and fragments.
+pub fn canonical_github_clone_url(input: &str) -> Result<String, String> {
+    let value = input.trim();
+    let rest = value
+        .strip_prefix("https://github.com/")
+        .ok_or("Only canonical https://github.com/owner/repo clone URLs are allowed.")?;
+    if rest.contains(['?', '#', '@']) {
+        return Err("GitHub clone URLs cannot contain credentials, queries, or fragments.".into());
+    }
+    let mut parts = rest.split('/');
+    let owner = parts.next().unwrap_or_default();
+    let raw_repo = parts.next().unwrap_or_default();
+    if parts.next().is_some() {
+        return Err("A GitHub clone URL must contain exactly an owner and repository.".into());
+    }
+    let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
+    validate_repo_component(owner, "owner")?;
+    validate_repo_component(repo, "repository")?;
+    Ok(format!("https://github.com/{owner}/{repo}.git"))
+}
+
+/// Reject branch names that Git interprets as options, ref expressions, or
+/// malformed refs. The value is still passed as one argv element (never a
+/// shell), but validating it prevents ambiguous fetch/reset behavior.
+pub fn validate_github_branch(input: &str) -> Result<String, String> {
+    let branch = input.trim();
+    let invalid_char = branch.chars().any(|c| {
+        c.is_control() || c.is_whitespace() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+    });
+    let invalid_segment = branch
+        .split('/')
+        .any(|part| part.is_empty() || matches!(part, "." | "..") || part.ends_with('.'));
+    if branch.is_empty()
+        || branch.len() > 255
+        || branch.starts_with('-')
+        || branch.ends_with('/')
+        || branch.ends_with(".lock")
+        || branch.contains("..")
+        || branch.contains("@{")
+        || invalid_char
+        || invalid_segment
+    {
+        return Err("Invalid GitHub default branch name.".into());
+    }
+    Ok(branch.to_string())
+}
+
 /// Write (idempotently) the askpass helper. It returns `x-access-token` for the
 /// username prompt and the token — read from the `GH_TOKEN` env var, never
 /// embedded in the file — for the password prompt.
@@ -28,10 +90,22 @@ fn run_git(args: &[&str], cwd: Option<&Path>, token: &str, askpass: &Path) -> Re
     use std::io::Read;
 
     let mut cmd = Command::new("git");
-    cmd.args(args)
+    cmd.args([
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "http.sslVerify=true",
+        "-c",
+        "credential.helper=",
+        "-c",
+        "credential.useHttpPath=true",
+    ])
+        .args(args)
         .env("GIT_ASKPASS", askpass)
         .env("GH_TOKEN", token)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
@@ -93,16 +167,27 @@ pub fn clone_or_refresh(
     branch: &str,
     token: &str,
 ) -> Result<(), String> {
+    let clone_url = canonical_github_clone_url(clone_url)?;
+    let branch = validate_github_branch(branch)?;
     let askpass = ensure_askpass(data_dir)?;
     if dest.join(".git").is_dir() {
-        return refresh(dest, branch, token, &askpass);
+        return refresh(dest, &clone_url, &branch, token, &askpass);
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let dest_str = dest.to_str().ok_or("clone path is not valid UTF-8")?;
     run_git(
-        &["clone", "--depth", "1", "--single-branch", clone_url, dest_str],
+        &[
+            "clone",
+            "--depth",
+            "1",
+            "--single-branch",
+            "--branch",
+            &branch,
+            &clone_url,
+            dest_str,
+        ],
         None,
         token,
         &askpass,
@@ -111,8 +196,23 @@ pub fn clone_or_refresh(
 
 /// Re-pull the latest commit on `branch`, staying shallow and discarding any
 /// local drift (the cache is read-only working state).
-pub fn refresh(dest: &Path, branch: &str, token: &str, askpass: &Path) -> Result<(), String> {
-    run_git(&["fetch", "--depth", "1", "origin", branch], Some(dest), token, askpass)?;
+pub fn refresh(
+    dest: &Path,
+    clone_url: &str,
+    branch: &str,
+    token: &str,
+    askpass: &Path,
+) -> Result<(), String> {
+    let clone_url = canonical_github_clone_url(clone_url)?;
+    let branch = validate_github_branch(branch)?;
+    // Fetch the validated URL directly. Never trust a persisted `origin` that
+    // could have been altered after the first clone.
+    run_git(
+        &["fetch", "--depth", "1", &clone_url, &branch],
+        Some(dest),
+        token,
+        askpass,
+    )?;
     run_git(&["reset", "--hard", "FETCH_HEAD"], Some(dest), token, askpass)
 }
 
@@ -129,6 +229,47 @@ mod tests {
         assert!(content.contains("$GH_TOKEN")); // reads from env
         assert!(!content.contains("gho_")); // no literal token in the file
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn clone_url_is_canonical_and_host_locked() {
+        assert_eq!(
+            canonical_github_clone_url("https://github.com/example/repo"),
+            Ok("https://github.com/example/repo.git".into())
+        );
+        assert_eq!(
+            canonical_github_clone_url("https://github.com/example/repo.git"),
+            Ok("https://github.com/example/repo.git".into())
+        );
+        for bad in [
+            "http://github.com/example/repo",
+            "https://github.example/example/repo",
+            "https://github.com@example.invalid/example/repo",
+            "https://github.com:443/example/repo",
+            "https://github.com/example/repo/extra",
+            "https://github.com/example/repo?x=1",
+            "https://github.com/example/repo#fragment",
+        ] {
+            assert!(canonical_github_clone_url(bad).is_err(), "accepted {bad}");
+        }
+    }
+
+    #[test]
+    fn branch_validation_rejects_ref_and_option_injection() {
+        for good in ["main", "release/v1", "feature-safe_1"] {
+            assert_eq!(validate_github_branch(good).unwrap(), good);
+        }
+        for bad in [
+            "-c",
+            "main..evil",
+            "refs/@{upstream}",
+            "release//next",
+            "feature.lock",
+            "bad branch",
+            "bad\\branch",
+        ] {
+            assert!(validate_github_branch(bad).is_err(), "accepted {bad}");
+        }
     }
 
     #[test]

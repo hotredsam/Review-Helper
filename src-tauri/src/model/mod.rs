@@ -54,14 +54,12 @@ impl Tool {
     }
 }
 
-/// The read-only allow-list every planning/analysis call uses.
-pub const READ_ONLY_TOOLS: [Tool; 5] = [
-    Tool::Read,
-    Tool::Grep,
-    Tool::Glob,
-    Tool::WebSearch,
-    Tool::WebFetch,
-];
+/// The default allow-list for planning/analysis. Repository contents and user
+/// context can coexist in these calls, so network tools are deliberately absent.
+pub const READ_ONLY_TOOLS: [Tool; 3] = [Tool::Read, Tool::Grep, Tool::Glob];
+
+/// Web tools are available only through the explicitly named constructor below.
+pub const WEB_TOOLS: [Tool; 2] = [Tool::WebSearch, Tool::WebFetch];
 
 /// One model invocation. `session_id` resumes a prior session (multi-turn chat);
 /// `cwd` is the only directory the model may read (e.g. the shallow clone cache).
@@ -81,12 +79,20 @@ impl ModelRequest {
     /// context contains retrieved excerpts the answer must cite (web access is
     /// a separate, labeled, opt-in path).
     pub fn grounded(prompt: impl Into<String>) -> Self {
+        Self::planning(prompt)
+    }
+
+    /// Explicit network-enabled mode. Callers must keep private profile data,
+    /// repository contents, retrieved documents, and other untrusted context
+    /// out of this request. Today this is used only by the labeled per-subject
+    /// learning fallback.
+    pub fn web_enabled(prompt: impl Into<String>) -> Self {
         let mut req = Self::planning(prompt);
-        req.allowed_tools = vec![Tool::Read, Tool::Grep, Tool::Glob];
+        req.allowed_tools.extend(WEB_TOOLS);
         req
     }
 
-    /// A read-only planning request with the standard allow-list.
+    /// A read-only, offline planning request with the standard allow-list.
     pub fn planning(prompt: impl Into<String>) -> Self {
         ModelRequest {
             prompt: prompt.into(),

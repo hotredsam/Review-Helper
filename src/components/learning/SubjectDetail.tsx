@@ -29,14 +29,21 @@ export function SubjectDetail({ subjectId, onBack }: { subjectId: number; onBack
   // Big uploads propose per section; show which section the plan is on.
   useEffect(() => {
     let unlisten: (() => void) | null = null;
+    let disposed = false;
     void listen<{ subject_id: number; done: number; total: number }>("learning-progress", (e) => {
       if (e.payload.subject_id === subjectId && e.payload.total > 1) {
         setProposeProgress({ done: e.payload.done, total: e.payload.total });
       }
     }).then((u) => {
-      unlisten = u;
+      if (disposed) u();
+      else unlisten = u;
+    }).catch((e) => {
+      if (!disposed) setError(`Could not subscribe to learning progress: ${String(e)}`);
     });
-    return () => unlisten?.();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [subjectId]);
 
   const load = useCallback(() => {

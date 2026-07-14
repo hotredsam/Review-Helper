@@ -48,12 +48,8 @@ export function deleteProject(id: number): Promise<boolean> {
 
 // ---- GitHub-attached add-project paths ----
 
-export function importRepo(
-  fullName: string,
-  cloneUrl: string,
-  defaultBranch: string,
-): Promise<Project> {
-  return invoke<Project>("project_import_repo", { fullName, cloneUrl, defaultBranch });
+export function importRepo(fullName: string): Promise<Project> {
+  return invoke<Project>("project_import_repo", { fullName });
 }
 
 export function linkRepoByUrl(url: string): Promise<Project> {

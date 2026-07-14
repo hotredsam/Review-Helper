@@ -74,7 +74,7 @@ export const useProjectStore = create<ProjectState>()(
       },
 
       importRepo: async (repo) => {
-        const project = await importRepoApi(repo.full_name, repo.clone_url, repo.default_branch);
+        const project = await importRepoApi(repo.full_name);
         set((s) => ({ projects: [...s.projects, project], activeProjectId: project.id }));
         return project;
       },

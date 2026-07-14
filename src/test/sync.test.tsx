@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event";
 
 const ctrl = vi.hoisted(() => ({
   preview: {
+    preview_id: "opaque-preview-id",
     project_id: 1,
+    expires_in_seconds: 600,
     issue_actions: [
       { kind: "create", marker: "phase-setup", title: "Setup", body: "", state: "open", labels: ["status:todo"] },
       { kind: "close", number: 9, title: "Old phase" },
@@ -55,7 +57,7 @@ describe("SyncPanel", () => {
     expect(screen.getByText(".planning/phases/phase-03-old.md")).toBeTruthy();
     expect(vi.mocked(syncMainApply)).not.toHaveBeenCalled();
 
-    // Confirm replays the exact previewed actions.
+    // Confirm sends only the opaque authorization id; actions stay server-side.
     await user.click(screen.getByRole("button", { name: /Confirm: push to main/i }));
     expect(vi.mocked(syncMainApply)).toHaveBeenCalledWith(1, ctrl.preview);
     expect(await screen.findByText(/removed 1 stale file/i)).toBeTruthy();

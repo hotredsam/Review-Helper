@@ -4,7 +4,7 @@
 //! pure package renderer; T2–T4 add the GitHub writes.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub mod commands;
 pub mod issues;
@@ -229,16 +229,126 @@ fn phase_plans(conn: &Connection, project_id: i64) -> Result<Vec<PhasePlan>, Str
     Ok(out)
 }
 
+const PREVIEW_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const MAX_ACTIVE_PREVIEWS: usize = 32;
+
 /// Everything a push-to-main would change — issue actions AND file deletions —
-/// so the user previews ALL destructive operations before confirming.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// so the user previews ALL destructive operations before confirming. The
+/// renderer receives an opaque id, never an apply-able action payload.
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SyncPreview {
-    /// The project this preview was computed for. Apply refuses a preview whose
-    /// id doesn't match, so a confirmed preview can never be replayed against a
-    /// different project's repo.
+    pub preview_id: String,
     pub project_id: i64,
+    pub expires_in_seconds: u64,
     pub issue_actions: Vec<IssueAction>,
     pub file_deletions: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct StoredSyncPreview {
+    view: SyncPreview,
+    owner: String,
+    repo: String,
+    default_branch: String,
+    branch_head: String,
+    plan_version: i64,
+    plans: Vec<PhasePlan>,
+    files: Vec<PackageFile>,
+    created: std::time::Instant,
+}
+
+/// Short-lived, process-local authorization records. Apply consumes a record
+/// exactly once, so a renderer cannot forge, alter, replay, or cross-apply a
+/// destructive action list.
+#[derive(Default)]
+pub struct SyncPreviewStore(std::sync::Mutex<std::collections::HashMap<String, StoredSyncPreview>>);
+
+impl SyncPreviewStore {
+    fn insert(&self, preview: StoredSyncPreview) -> Result<(), String> {
+        let mut records = self.0.lock().map_err(|e| e.to_string())?;
+        records.retain(|_, value| value.created.elapsed() <= PREVIEW_TTL);
+        if records.len() >= MAX_ACTIVE_PREVIEWS {
+            return Err("Too many active sync previews. Wait for an older preview to expire, then try again.".into());
+        }
+        records.insert(preview.view.preview_id.clone(), preview);
+        Ok(())
+    }
+
+    fn take(&self, preview_id: &str, project_id: i64) -> Result<StoredSyncPreview, String> {
+        let mut records = self.0.lock().map_err(|e| e.to_string())?;
+        let Some(record) = records.get(preview_id) else {
+            return Err("That sync preview is unknown or was already applied. Generate a new preview.".into());
+        };
+        if record.created.elapsed() > PREVIEW_TTL {
+            records.remove(preview_id);
+            return Err("That sync preview expired. Generate and confirm a new preview.".into());
+        }
+        if record.view.project_id != project_id {
+            return Err("That sync preview belongs to a different project.".into());
+        }
+        records
+            .remove(preview_id)
+            .ok_or_else(|| "That sync preview was already applied.".to_string())
+    }
+}
+
+fn new_preview_id() -> Result<String, String> {
+    use std::io::Read;
+
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut bytes))
+        .map_err(|e| format!("Could not create a secure sync preview id: {e}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn valid_planning_deletion(path: &str) -> bool {
+    path.starts_with(".planning/phases/")
+        && path.len() > ".planning/phases/".len()
+        && !path.contains("..")
+        && !path.contains('\\')
+}
+
+fn remote_preview(
+    owner: &str,
+    repo: &str,
+    default_branch: &str,
+    plans: &[PhasePlan],
+    files: &[PackageFile],
+) -> Result<(Vec<IssueAction>, Vec<String>), String> {
+    let mut existing: Vec<IssueRef> = crate::github::api::list_issues(owner, repo)?
+        .into_iter()
+        .map(|issue| IssueRef {
+            number: issue.number,
+            title: issue.title,
+            body: issue.body,
+            state: issue.state,
+            labels: issue.labels,
+        })
+        .collect();
+    existing.sort_by_key(|issue| issue.number);
+    let issue_actions = reconcile(&existing, plans);
+
+    let keep: std::collections::HashSet<&str> =
+        files.iter().map(|file| file.path.as_str()).collect();
+    let mut file_deletions: Vec<String> = crate::github::api::list_dir(
+        owner,
+        repo,
+        ".planning/phases",
+        default_branch,
+    )?
+    .into_iter()
+    .map(|(path, _)| path)
+    .filter(|path| !keep.contains(path.as_str()))
+    .collect();
+    if file_deletions
+        .iter()
+        .any(|path| !valid_planning_deletion(path))
+    {
+        return Err("GitHub returned an unsafe planning-file deletion path; nothing was applied.".into());
+    }
+    file_deletions.sort();
+    Ok((issue_actions, file_deletions))
 }
 
 /// The outcome of an applied sync (partial-success aware).
@@ -252,29 +362,51 @@ pub struct SyncResult {
 
 /// Read-only preview of the push-to-main: issue reconciliation + the stale
 /// phase docs that would be pruned. Nothing is written.
-pub fn preview_main_sync(db: &crate::db::Db, project_id: i64) -> Result<SyncPreview, String> {
+pub fn preview_main_sync(
+    db: &crate::db::Db,
+    previews: &SyncPreviewStore,
+    project_id: i64,
+) -> Result<SyncPreview, String> {
     // Same lock discipline as apply/push: short lock for reads, no lock during
     // the GitHub network calls.
-    let (owner, repo, default_branch, plans, files) = {
+    let (owner, repo, default_branch, plan_version, plans, files) = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let (owner, repo, default_branch) = owner_repo(&conn, project_id)?;
+        let plan_version = latest_version(&conn, project_id)?.ok_or("No plan to sync.")?;
         let plans = phase_plans(&conn, project_id)?;
         let files = package(&conn, project_id)?;
-        (owner, repo, default_branch, plans, files)
+        (owner, repo, default_branch, plan_version, plans, files)
     };
-    let existing: Vec<IssueRef> = crate::github::api::list_issues(&owner, &repo)?
-        .into_iter()
-        .map(|g| IssueRef { number: g.number, title: g.title, body: g.body, state: g.state, labels: g.labels })
-        .collect();
-    let issue_actions = reconcile(&existing, &plans);
+    if files.is_empty() {
+        return Err("No plan to sync yet — analyze or kick off a plan first.".into());
+    }
+    let branch_head = crate::github::api::branch_head_sha(&owner, &repo, &default_branch)?;
+    let (issue_actions, file_deletions) =
+        remote_preview(&owner, &repo, &default_branch, &plans, &files)?;
+    let head_after = crate::github::api::branch_head_sha(&owner, &repo, &default_branch)?;
+    if branch_head != head_after {
+        return Err("The GitHub branch changed while the preview was being generated. Try again.".into());
+    }
 
-    let keep: std::collections::HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
-    let file_deletions: Vec<String> = crate::github::api::list_dir(&owner, &repo, ".planning/phases", &default_branch)?
-        .into_iter()
-        .map(|(p, _)| p)
-        .filter(|p| !keep.contains(p.as_str()))
-        .collect();
-    Ok(SyncPreview { project_id, issue_actions, file_deletions })
+    let view = SyncPreview {
+        preview_id: new_preview_id()?,
+        project_id,
+        expires_in_seconds: PREVIEW_TTL.as_secs(),
+        issue_actions,
+        file_deletions,
+    };
+    previews.insert(StoredSyncPreview {
+        view: view.clone(),
+        owner,
+        repo,
+        default_branch,
+        branch_head,
+        plan_version,
+        plans,
+        files,
+        created: std::time::Instant::now(),
+    })?;
+    Ok(view)
 }
 
 /// Apply the CONFIRMED preview: push the package, replay the exact issue actions
@@ -285,24 +417,49 @@ pub fn preview_main_sync(db: &crate::db::Db, project_id: i64) -> Result<SyncPrev
 /// locked only for the brief reads up front and the issue-number write at the
 /// end — never across the slow GitHub network I/O in between, so a sync (or a
 /// hung request) can't freeze the rest of the app.
-pub fn apply_main_sync(db: &crate::db::Db, project_id: i64, preview: SyncPreview) -> Result<SyncResult, String> {
-    if preview.project_id != project_id {
-        return Err(format!(
-            "Preview/project mismatch: this preview was computed for project {} but apply targets project {}. Re-run the preview.",
-            preview.project_id, project_id
-        ));
-    }
+pub fn apply_main_sync(
+    db: &crate::db::Db,
+    previews: &SyncPreviewStore,
+    project_id: i64,
+    preview_id: &str,
+) -> Result<SyncResult, String> {
+    let preview = previews.take(preview_id, project_id)?;
     // Read everything the network phase needs under a short lock, then drop it.
-    let (owner, repo, default_branch, version, files) = {
+    let (owner, repo, default_branch, version, plans, files) = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let (owner, repo, default_branch) = owner_repo(&conn, project_id)?;
         let version = latest_version(&conn, project_id)?.ok_or("No plan to sync.")?;
+        let plans = phase_plans(&conn, project_id)?;
         let files = package(&conn, project_id)?;
-        (owner, repo, default_branch, version, files)
+        (owner, repo, default_branch, version, plans, files)
     };
     if files.is_empty() {
         return Err("No plan to sync yet — analyze or kick off a plan first.".into());
     }
+    if owner != preview.owner
+        || repo != preview.repo
+        || default_branch != preview.default_branch
+        || version != preview.plan_version
+        || plans != preview.plans
+        || files != preview.files
+    {
+        return Err("The project or plan changed after this preview. Generate and confirm a new preview.".into());
+    }
+
+    let branch_head = crate::github::api::branch_head_sha(&owner, &repo, &default_branch)?;
+    if branch_head != preview.branch_head {
+        return Err("The GitHub branch changed after this preview. Generate and confirm a new preview.".into());
+    }
+    let (current_actions, current_deletions) =
+        remote_preview(&owner, &repo, &default_branch, &plans, &files)?;
+    let head_after = crate::github::api::branch_head_sha(&owner, &repo, &default_branch)?;
+    if head_after != preview.branch_head
+        || current_actions != preview.view.issue_actions
+        || current_deletions != preview.view.file_deletions
+    {
+        return Err("GitHub changed after this preview. Generate and confirm a new preview.".into());
+    }
+
     let mut failures = Vec::new();
 
     // 1. Push the package docs (create/update — non-destructive).
@@ -318,7 +475,7 @@ pub fn apply_main_sync(db: &crate::db::Db, project_id: i64, preview: SyncPreview
     // 2. Replay the confirmed issue actions; record numbers atomically after.
     let mut recorded: Vec<(String, u64)> = Vec::new();
     let mut issues_applied = 0;
-    for a in &preview.issue_actions {
+    for a in &preview.view.issue_actions {
         match a {
             IssueAction::Create { marker, title, body, state, labels } => {
                 let lab: Vec<&str> = labels.iter().map(String::as_str).collect();
@@ -375,7 +532,7 @@ pub fn apply_main_sync(db: &crate::db::Db, project_id: i64, preview: SyncPreview
 
     // 3. Delete exactly the previewed-and-confirmed stale files.
     let mut files_deleted = 0;
-    for path in &preview.file_deletions {
+    for path in &preview.view.file_deletions {
         match crate::github::api::file_sha(&owner, &repo, path, &default_branch)? {
             Some(sha) => match crate::github::api::delete_file(&owner, &repo, path, &sha, &format!("Review Helper: remove stale {path}"), &default_branch) {
                 Ok(()) => files_deleted += 1,
@@ -482,16 +639,51 @@ mod tests {
     }
 
     #[test]
-    fn apply_refuses_a_preview_from_another_project() {
-        // The guard must fire before any DB read or GitHub call.
-        let db = crate::db::Db(std::sync::Mutex::new(db()));
-        let stale = SyncPreview {
+    fn preview_store_rejects_cross_project_use_and_replay() {
+        let store = SyncPreviewStore::default();
+        let view = SyncPreview {
+            preview_id: "test-preview".into(),
             project_id: 1,
-            issue_actions: vec![IssueAction::Close { number: 9, title: "Old".into() }],
+            expires_in_seconds: PREVIEW_TTL.as_secs(),
+            issue_actions: vec![IssueAction::Close {
+                number: 9,
+                title: "Old".into(),
+            }],
             file_deletions: vec![".planning/phases/phase-01.md".into()],
         };
-        let err = apply_main_sync(&db, 2, stale).unwrap_err();
-        assert!(err.contains("mismatch"), "unexpected error: {err}");
-        assert!(err.contains("project 1") && err.contains("project 2"));
+        store
+            .insert(StoredSyncPreview {
+                view,
+                owner: "owner".into(),
+                repo: "repo".into(),
+                default_branch: "main".into(),
+                branch_head: "abc".into(),
+                plan_version: 1,
+                plans: vec![],
+                files: vec![],
+                created: std::time::Instant::now(),
+            })
+            .unwrap();
+
+        let wrong_project = store.take("test-preview", 2).unwrap_err();
+        assert!(wrong_project.contains("different project"));
+        assert!(store.take("test-preview", 1).is_ok());
+        let replay = store.take("test-preview", 1).unwrap_err();
+        assert!(replay.contains("already applied"));
+    }
+
+    #[test]
+    fn deletion_paths_are_confined_to_generated_phase_files() {
+        assert!(valid_planning_deletion(
+            ".planning/phases/phase-01-setup.md"
+        ));
+        for bad in [
+            "README.md",
+            ".planning/PLAN.md",
+            ".planning/phases/../PLAN.md",
+            ".planning/phases\\phase-01.md",
+        ] {
+            assert!(!valid_planning_deletion(bad), "accepted {bad}");
+        }
     }
 }

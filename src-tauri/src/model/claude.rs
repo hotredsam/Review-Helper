@@ -16,7 +16,7 @@ use super::{CancelToken, ModelEvent, ModelProvider, ModelRequest, UnavailableRea
 
 /// Tools that must never be available to the model — defense in depth alongside
 /// the read-only allow-list (which already omits them).
-const DISALLOWED: &str = "Bash,Edit,Write,MultiEdit,NotebookEdit,Task";
+const ALWAYS_DISALLOWED: [&str; 6] = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Task"];
 
 /// macOS apps launched from Finder inherit a minimal PATH (`/usr/bin:/bin:…`)
 /// that omits `~/.local/bin`, `/opt/homebrew/bin`, etc. — so a bare `claude`
@@ -110,9 +110,16 @@ impl ClaudeCodeProvider {
             .arg("--output-format")
             .arg("stream-json")
             .arg("--verbose") // required for stream-json
-            .arg("--include-partial-messages") // token-level deltas
-            .arg("--disallowedTools")
-            .arg(DISALLOWED);
+            .arg("--include-partial-messages"); // token-level deltas
+
+        let mut disallowed = ALWAYS_DISALLOWED.to_vec();
+        if !req.allowed_tools.contains(&super::Tool::WebSearch) {
+            disallowed.push("WebSearch");
+        }
+        if !req.allowed_tools.contains(&super::Tool::WebFetch) {
+            disallowed.push("WebFetch");
+        }
+        cmd.arg("--disallowedTools").arg(disallowed.join(","));
 
         let allow = req
             .allowed_tools

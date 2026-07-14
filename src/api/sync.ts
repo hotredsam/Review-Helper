@@ -11,8 +11,10 @@ export type IssueAction =
   | { kind: "close"; number: number; title: string };
 
 export interface SyncPreview {
-  /** The project this preview was computed for; the backend refuses a mismatch. */
+  /** Opaque, short-lived, one-use authorization for the server-stored preview. */
+  preview_id: string;
   project_id: number;
+  expires_in_seconds: number;
   issue_actions: IssueAction[];
   file_deletions: string[];
 }
@@ -33,7 +35,7 @@ export function syncPushPlanning(id: number): Promise<number> {
 export function syncMainPreview(id: number): Promise<SyncPreview> {
   return invoke<SyncPreview>("sync_main_preview", { projectId: id });
 }
-/** Apply the CONFIRMED preview (passed back verbatim). */
+/** Apply the CONFIRMED server-stored preview by its opaque one-use id. */
 export function syncMainApply(id: number, preview: SyncPreview): Promise<SyncResult> {
-  return invoke<SyncResult>("sync_main_apply", { projectId: id, preview });
+  return invoke<SyncResult>("sync_main_apply", { projectId: id, previewId: preview.preview_id });
 }

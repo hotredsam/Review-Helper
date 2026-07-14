@@ -75,6 +75,7 @@ pub fn run() {
             app.manage(grill::commands::GrillGate::default());
             app.manage(plan::commands::PlanGate::default());
             app.manage(learning::commands::LearningGate::default());
+            app.manage(sync::SyncPreviewStore::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

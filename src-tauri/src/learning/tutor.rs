@@ -100,7 +100,7 @@ pub fn reply(
         sys.push('\n');
     }
     let mut req = if allow_web {
-        ModelRequest::planning(message.trim().to_string())
+        ModelRequest::web_enabled(message.trim().to_string())
     } else {
         // Grounded: NO web tools — closes the silent-browse hole; web access is
         // only ever this explicit, labeled, per-subject opt-in path.
@@ -192,4 +192,3 @@ mod grounding_tests {
         assert!(tools[0].iter().any(|t| matches!(t, crate::model::Tool::WebSearch)));
     }
 }
-

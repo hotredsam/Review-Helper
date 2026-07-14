@@ -81,6 +81,17 @@ mod tests {
     fn planning_request_uses_the_read_only_allow_list() {
         let req = ModelRequest::planning("x");
         assert_eq!(req.allowed_tools, READ_ONLY_TOOLS.to_vec());
+        assert!(!req
+            .allowed_tools
+            .iter()
+            .any(|tool| matches!(tool, crate::model::Tool::WebSearch | crate::model::Tool::WebFetch)));
+    }
+
+    #[test]
+    fn web_tools_require_the_explicit_constructor() {
+        let req = ModelRequest::web_enabled("x");
+        assert!(req.allowed_tools.contains(&crate::model::Tool::WebSearch));
+        assert!(req.allowed_tools.contains(&crate::model::Tool::WebFetch));
     }
 
     #[test]

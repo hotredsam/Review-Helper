@@ -118,12 +118,23 @@ fn split_owner_repo(rest: &str) -> Option<(String, String)> {
 pub fn project_import_repo(
     db: State<Db>,
     full_name: String,
-    clone_url: String,
-    default_branch: String,
 ) -> Result<Project, String> {
-    let name = full_name.rsplit('/').next().unwrap_or(&full_name).to_string();
+    // The renderer may only nominate a repository identity. Resolve all
+    // credential-bearing clone metadata again in Rust; never trust the URL or
+    // branch values that happened to be displayed in the webview.
+    let (owner, repo) = parse_repo_ref(&full_name)
+        .ok_or("That doesn't look like a GitHub repository (expected owner/repo).")?;
+    let summary = api::get_repo(&owner, &repo)?;
+    let clone_url = clone::canonical_github_clone_url(&summary.clone_url)?;
+    let default_branch = clone::validate_github_branch(&summary.default_branch)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    projects::insert_attached(&conn, &name, "imported", Some(&clone_url), Some(&default_branch))
+    projects::insert_attached(
+        &conn,
+        &summary.name,
+        "imported",
+        Some(&clone_url),
+        Some(&default_branch),
+    )
 }
 
 /// Path 3: link a repo by URL. Validates it exists (and pulls its metadata).
@@ -132,13 +143,15 @@ pub fn project_link_url(db: State<Db>, url: String) -> Result<Project, String> {
     let (owner, repo) = parse_repo_ref(&url)
         .ok_or("That doesn't look like a GitHub repo (expected github.com/owner/repo).")?;
     let summary = api::get_repo(&owner, &repo)?;
+    let clone_url = clone::canonical_github_clone_url(&summary.clone_url)?;
+    let default_branch = clone::validate_github_branch(&summary.default_branch)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     projects::insert_attached(
         &conn,
         &summary.name,
         "imported",
-        Some(&summary.clone_url),
-        Some(&summary.default_branch),
+        Some(&clone_url),
+        Some(&default_branch),
     )
 }
 
@@ -146,13 +159,15 @@ pub fn project_link_url(db: State<Db>, url: String) -> Result<Project, String> {
 #[tauri::command]
 pub fn project_create_repo(db: State<Db>, name: String, private: bool) -> Result<Project, String> {
     let summary = api::create_repo(&name, private)?;
+    let clone_url = clone::canonical_github_clone_url(&summary.clone_url)?;
+    let default_branch = clone::validate_github_branch(&summary.default_branch)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     projects::insert_attached(
         &conn,
         &summary.name,
         "new",
-        Some(&summary.clone_url),
-        Some(&summary.default_branch),
+        Some(&clone_url),
+        Some(&default_branch),
     )
 }
 
@@ -167,7 +182,12 @@ pub async fn project_clone(app: AppHandle, db: State<'_, Db>, project_id: i64) -
     let url = project
         .github_repo_url
         .ok_or("This project isn't linked to a GitHub repo.")?;
-    let branch = project.default_branch.unwrap_or_else(|| "main".to_string());
+    // Revalidate persisted values immediately before exposing a credential to
+    // Git. This also protects older databases and post-storage corruption.
+    let url = clone::canonical_github_clone_url(&url)?;
+    let branch = clone::validate_github_branch(
+        project.default_branch.as_deref().unwrap_or("main"),
+    )?;
     let token = keychain::get_token()?.ok_or("Not connected to GitHub.")?;
 
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;

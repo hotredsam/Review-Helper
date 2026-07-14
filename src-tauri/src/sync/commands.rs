@@ -4,7 +4,8 @@
 use tauri::State;
 
 use super::{
-    apply_main_sync, package, preview_main_sync, push_planning_branch, PackageFile, SyncPreview, SyncResult,
+    apply_main_sync, package, preview_main_sync, push_planning_branch, PackageFile, SyncPreview,
+    SyncPreviewStore, SyncResult,
 };
 use crate::db::Db;
 
@@ -23,17 +24,26 @@ pub async fn sync_push_planning(db: State<'_, Db>, project_id: i64) -> Result<us
 
 /// Preview the push-to-main: every issue change + every file deletion. Read-only.
 #[tauri::command]
-pub async fn sync_main_preview(db: State<'_, Db>, project_id: i64) -> Result<SyncPreview, String> {
-    preview_main_sync(db.inner(), project_id)
+pub async fn sync_main_preview(
+    db: State<'_, Db>,
+    previews: State<'_, SyncPreviewStore>,
+    project_id: i64,
+) -> Result<SyncPreview, String> {
+    preview_main_sync(db.inner(), previews.inner(), project_id)
 }
 
-/// Apply the confirmed preview (push docs + replay issue actions + delete the
-/// shown files). The exact `preview` the user confirmed is passed back in.
+/// Apply the confirmed preview by opaque id. The action list never crosses
+/// back into this privileged boundary as renderer-controlled input.
 ///
 /// `apply_main_sync` takes the `Db` itself (not a held lock) so the DB mutex is
 /// only locked for the brief reads/writes around the GitHub network I/O, never
 /// across it — a slow or hung sync can't freeze the rest of the app.
 #[tauri::command]
-pub async fn sync_main_apply(db: State<'_, Db>, project_id: i64, preview: SyncPreview) -> Result<SyncResult, String> {
-    apply_main_sync(db.inner(), project_id, preview)
+pub async fn sync_main_apply(
+    db: State<'_, Db>,
+    previews: State<'_, SyncPreviewStore>,
+    project_id: i64,
+    preview_id: String,
+) -> Result<SyncResult, String> {
+    apply_main_sync(db.inner(), previews.inner(), project_id, &preview_id)
 }
