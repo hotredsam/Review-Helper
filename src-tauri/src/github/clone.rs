@@ -100,15 +100,15 @@ fn run_git(args: &[&str], cwd: Option<&Path>, token: &str, askpass: &Path) -> Re
         "-c",
         "credential.useHttpPath=true",
     ])
-        .args(args)
-        .env("GIT_ASKPASS", askpass)
-        .env("GH_TOKEN", token)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped());
+    .args(args)
+    .env("GIT_ASKPASS", askpass)
+    .env("GH_TOKEN", token)
+    .env("GIT_TERMINAL_PROMPT", "0")
+    .env("GIT_CONFIG_NOSYSTEM", "1")
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::piped());
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
@@ -213,7 +213,12 @@ pub fn refresh(
         token,
         askpass,
     )?;
-    run_git(&["reset", "--hard", "FETCH_HEAD"], Some(dest), token, askpass)
+    run_git(
+        &["reset", "--hard", "FETCH_HEAD"],
+        Some(dest),
+        token,
+        askpass,
+    )
 }
 
 #[cfg(test)]
@@ -317,7 +322,11 @@ mod tests {
             .json(&serde_json::json!({"message":"refresh probe","content":"eA==","branch":"main"}))
             .send()
             .unwrap();
-        assert!(put.status().is_success(), "PUT contents failed: {}", put.status());
+        assert!(
+            put.status().is_success(),
+            "PUT contents failed: {}",
+            put.status()
+        );
 
         clone_or_refresh(&base, url, &dest, "main", &token).unwrap(); // refresh path
         let after = head(&dest);

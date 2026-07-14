@@ -36,7 +36,10 @@ pub fn collect_existing_docs(clone_path: &str) -> String {
     if let Ok(entries) = std::fs::read_dir(&canon_root) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if KNOWN_ROOT_FILES.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+            if KNOWN_ROOT_FILES
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(&name))
+            {
                 add_file(&entry.path(), &name, &canon_root, &mut found, &mut total);
             }
         }
@@ -49,7 +52,10 @@ pub fn collect_existing_docs(clone_path: &str) -> String {
         if let Ok(entries) = std::fs::read_dir(canon_root.join(sub)) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")) {
+                if path
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("md"))
+                {
                     let rel = format!("{sub}/{}", entry.file_name().to_string_lossy());
                     add_file(&path, &rel, &canon_root, &mut found, &mut total);
                 }
@@ -72,7 +78,13 @@ pub fn collect_existing_docs(clone_path: &str) -> String {
     out
 }
 
-fn add_file(path: &Path, name: &str, canon_root: &Path, found: &mut Vec<(String, String)>, total: &mut usize) {
+fn add_file(
+    path: &Path,
+    name: &str,
+    canon_root: &Path,
+    found: &mut Vec<(String, String)>,
+    total: &mut usize,
+) {
     if *total >= TOTAL_CAP {
         return;
     }
@@ -144,8 +156,14 @@ mod tests {
         std::os::unix::fs::symlink(&secret, clone.join("README.md")).unwrap();
 
         let block = collect_existing_docs(clone.to_str().unwrap());
-        assert!(!block.contains("TOP SECRET"), "an escaping symlinked doc must not be read");
-        assert!(block.is_empty(), "nothing collected from the escaping symlink");
+        assert!(
+            !block.contains("TOP SECRET"),
+            "an escaping symlinked doc must not be read"
+        );
+        assert!(
+            block.is_empty(),
+            "nothing collected from the escaping symlink"
+        );
 
         std::fs::remove_dir_all(&base).ok();
     }

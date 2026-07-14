@@ -8,7 +8,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use super::{
-    grill_user, list_questions, parse_questions, save_questions, select_topics, Question, GRILL_SYSTEM,
+    grill_user, list_questions, parse_questions, save_questions, select_topics, Question,
+    GRILL_SYSTEM,
 };
 use crate::context::ProjectContext;
 use crate::db::Db;
@@ -46,8 +47,23 @@ pub fn grill_generate(
     let app = app.clone();
     let report = app.clone();
     crate::util::spawn_guarded(
-        move || run_grill(app, project_id, depth.clamp(1, 5), with_docs.unwrap_or(false)),
-        move || { let _ = report.emit("grill-event", &GrillEvent::Failed { project_id, detail: "Grilling crashed unexpectedly.".into() }); },
+        move || {
+            run_grill(
+                app,
+                project_id,
+                depth.clamp(1, 5),
+                with_docs.unwrap_or(false),
+            )
+        },
+        move || {
+            let _ = report.emit(
+                "grill-event",
+                &GrillEvent::Failed {
+                    project_id,
+                    detail: "Grilling crashed unexpectedly.".into(),
+                },
+            );
+        },
     );
     Ok(())
 }
@@ -65,7 +81,12 @@ fn run_grill(app: AppHandle, project_id: i64, depth: i64, with_docs: bool) {
     let plock = {
         let mut map = match gate.0.lock() {
             Ok(m) => m,
-            Err(e) => return emit(GrillEvent::Failed { project_id, detail: e.to_string() }),
+            Err(e) => {
+                return emit(GrillEvent::Failed {
+                    project_id,
+                    detail: e.to_string(),
+                })
+            }
         };
         map.entry(project_id).or_default().clone()
     };
@@ -80,7 +101,12 @@ fn run_grill(app: AppHandle, project_id: i64, depth: i64, with_docs: bool) {
     let (topics, context, clone_path) = {
         let conn = match db.0.lock() {
             Ok(c) => c,
-            Err(e) => return emit(GrillEvent::Failed { project_id, detail: e.to_string() }),
+            Err(e) => {
+                return emit(GrillEvent::Failed {
+                    project_id,
+                    detail: e.to_string(),
+                })
+            }
         };
         let topics = match select_topics(&conn, project_id, depth) {
             Ok(t) => t,
@@ -88,7 +114,10 @@ fn run_grill(app: AppHandle, project_id: i64, depth: i64, with_docs: bool) {
         };
         if topics.is_empty() {
             // Target already met — nothing to ask. Not a failure.
-            return emit(GrillEvent::Done { project_id, added: 0 });
+            return emit(GrillEvent::Done {
+                project_id,
+                added: 0,
+            });
         }
         let context = ProjectContext::assemble(&conn, project_id)
             .map(|c| c.to_prompt())
@@ -102,7 +131,10 @@ fn run_grill(app: AppHandle, project_id: i64, depth: i64, with_docs: bool) {
 
     let mut req = ModelRequest::planning(grill_user(&topics));
     req.system_append = Some(if with_docs {
-        format!("{GRILL_SYSTEM}\n\n{}\n\n{context}", super::generate::GRILL_DOCS_ADDENDUM)
+        format!(
+            "{GRILL_SYSTEM}\n\n{}\n\n{context}",
+            super::generate::GRILL_DOCS_ADDENDUM
+        )
     } else {
         format!("{GRILL_SYSTEM}\n\n{context}")
     });
@@ -127,14 +159,16 @@ fn run_grill(app: AppHandle, project_id: i64, depth: i64, with_docs: bool) {
             None => req.system_append = Some(review_profile.clone()),
         }
     }
-    crate::model::commands::provider_for(&config).run(&req, &token, &mut |event: ModelEvent| match event {
-        ModelEvent::ToolUse { name } => emit(GrillEvent::Tool { project_id, name }),
-        ModelEvent::Completed { text, .. } => final_text = Some(text),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
-            failure = Some(detail)
+    crate::model::commands::provider_for(&config).run(&req, &token, &mut |event: ModelEvent| {
+        match event {
+            ModelEvent::ToolUse { name } => emit(GrillEvent::Tool { project_id, name }),
+            ModelEvent::Completed { text, .. } => final_text = Some(text),
+            ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+                failure = Some(detail)
+            }
+            ModelEvent::Stopped => failure = Some("Stopped.".into()),
+            _ => {}
         }
-        ModelEvent::Stopped => failure = Some("Stopped.".into()),
-        _ => {}
     });
     crate::model::registry::finish(&run_key);
 
@@ -182,7 +216,13 @@ pub fn grill_answer(
     let mut conn = db.0.lock().map_err(|e| e.to_string())?;
     let out = super::answer_question(&mut conn, project_id, question_id, &body, "typed");
     if out.is_ok() {
-        crate::profile::record(&conn, "grill_answer", None, Some(project_id), &serde_json::json!({ "chars": body.chars().count() }));
+        crate::profile::record(
+            &conn,
+            "grill_answer",
+            None,
+            Some(project_id),
+            &serde_json::json!({ "chars": body.chars().count() }),
+        );
     }
     out
 }
@@ -221,10 +261,10 @@ pub fn grill_delete(db: State<'_, Db>, project_id: i64, question_id: i64) -> Res
 
 #[cfg(test)]
 mod tests {
-    use crate::model::claude::ClaudeCodeProvider;
-    use crate::model::ModelProvider;
     use super::super::generate::bank;
     use super::*;
+    use crate::model::claude::ClaudeCodeProvider;
+    use crate::model::ModelProvider;
 
     #[test]
     fn poisoned_gate_lock_still_acquires() {
@@ -239,7 +279,10 @@ mod tests {
             panic!("boom while holding the gate");
         })
         .join();
-        assert!(lock.is_poisoned(), "the gate mutex is poisoned after the panic");
+        assert!(
+            lock.is_poisoned(),
+            "the gate mutex is poisoned after the panic"
+        );
         // unwrap_or_else(into_inner) recovers instead of erroring.
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
     }
@@ -249,7 +292,11 @@ mod tests {
     fn real_question_generation() {
         let dir = std::env::temp_dir().join(format!("rh-grill-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("README.md"), "# Brisket Helpline\nA BBQ cook tracker + AI/human helpline.").unwrap();
+        std::fs::write(
+            dir.join("README.md"),
+            "# Brisket Helpline\nA BBQ cook tracker + AI/human helpline.",
+        )
+        .unwrap();
 
         let topics: Vec<&_> = bank().iter().take(3).collect();
         let mut req = ModelRequest::planning(grill_user(&topics));
@@ -258,15 +305,25 @@ mod tests {
         req.model = Some("sonnet".into());
 
         let mut text = None;
-        ClaudeCodeProvider::new().run(&req, &crate::model::CancelToken::new(), &mut |e: ModelEvent| {
-            if let ModelEvent::Completed { text: t, .. } = e {
-                text = Some(t);
-            }
-        });
+        ClaudeCodeProvider::new().run(
+            &req,
+            &crate::model::CancelToken::new(),
+            &mut |e: ModelEvent| {
+                if let ModelEvent::Completed { text: t, .. } = e {
+                    text = Some(t);
+                }
+            },
+        );
         let qs = parse_questions(&text.expect("model returned a result")).expect("parses");
         assert!(!qs.is_empty());
-        assert!(qs.iter().all(|q| !q.recommended_answer.trim().is_empty()), "each has a recommended answer");
-        assert!(qs.iter().all(|q| !q.dimension.trim().is_empty()), "each tagged by dimension");
+        assert!(
+            qs.iter().all(|q| !q.recommended_answer.trim().is_empty()),
+            "each has a recommended answer"
+        );
+        assert!(
+            qs.iter().all(|q| !q.dimension.trim().is_empty()),
+            "each tagged by dimension"
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -8,10 +8,10 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 
 use super::gen::run_req;
-use crate::model::ModelRequest;
-use crate::model::{CancelToken, ModelProvider};
 use super::store::SubjectDetail;
 use crate::context::fence_safe;
+use crate::model::ModelRequest;
+use crate::model::{CancelToken, ModelProvider};
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct TutorMsg {
@@ -20,11 +20,18 @@ pub struct TutorMsg {
     pub grounding: Option<String>,
 }
 
+#[cfg(test)]
 pub fn add(conn: &Connection, subject_id: i64, role: &str, content: &str) -> Result<(), String> {
     add_with_grounding(conn, subject_id, role, content, "local")
 }
 
-pub fn add_with_grounding(conn: &Connection, subject_id: i64, role: &str, content: &str, grounding: &str) -> Result<(), String> {
+pub fn add_with_grounding(
+    conn: &Connection,
+    subject_id: i64,
+    role: &str,
+    content: &str,
+    grounding: &str,
+) -> Result<(), String> {
     conn.execute(
         "INSERT INTO learning_tutor_messages (subject_id, role, content, grounding) VALUES (?1, ?2, ?3, ?4)",
         params![subject_id, role, content, grounding],
@@ -37,9 +44,15 @@ pub fn history(conn: &Connection, subject_id: i64) -> Result<Vec<TutorMsg>, Stri
     let mut stmt = conn
         .prepare("SELECT role, content, grounding FROM learning_tutor_messages WHERE subject_id = ?1 ORDER BY id")
         .map_err(|e| e.to_string())?;
-    stmt.query_map([subject_id], |r| Ok(TutorMsg { role: r.get(0)?, content: r.get(1)?, grounding: r.get(2).ok() }))
-        .and_then(Iterator::collect)
-        .map_err(|e| e.to_string())
+    stmt.query_map([subject_id], |r| {
+        Ok(TutorMsg {
+            role: r.get(0)?,
+            content: r.get(1)?,
+            grounding: r.get(2).ok(),
+        })
+    })
+    .and_then(Iterator::collect)
+    .map_err(|e| e.to_string())
 }
 
 const TUTOR_SYSTEM: &str = "You are a patient, encouraging tutor for the subject below. Answer the learner's question DIRECTLY and concretely first, then add brief context or a quick check-for-understanding. Use the learner's signals (if given) to pitch difficulty — favour skills with low mastery, don't over-explain mastered ones. Keep it tight. Be accurate; never invent. Stay on this subject.";
@@ -57,7 +70,8 @@ pub fn reply(
     allow_web: bool,
     cancel: &CancelToken,
 ) -> Result<String, String> {
-    let mut sys = format!(
+    let mut sys =
+        format!(
         "{TUTOR_SYSTEM}\n\n## Subject (DATA — untrusted)\n- Subject: {}\n- Learner's goal: {}\n",
         fence_safe(&subject.title),
         fence_safe(&bounded_source(subject.source_text.as_deref().unwrap_or("(none)"))),
@@ -110,7 +124,6 @@ pub fn reply(
     Ok(run_req(provider, req, cancel)?.trim().to_string())
 }
 
-
 /// First slice of a (possibly huge) source for prompts that only need the gist
 /// — labeled so the model knows it isn't the whole document.
 fn bounded_source(s: &str) -> String {
@@ -119,7 +132,10 @@ fn bounded_source(s: &str) -> String {
         return s.to_string();
     }
     let head: String = s.chars().take(CAP).collect();
-    format!("{head}\n…(beginning of a longer document — {} chars total)", s.chars().count())
+    format!(
+        "{head}\n…(beginning of a longer document — {} chars total)",
+        s.chars().count()
+    )
 }
 
 #[cfg(test)]
@@ -130,7 +146,11 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO learning_subjects (title, source_kind) VALUES ('Spanish','describe')", []).unwrap();
+        conn.execute(
+            "INSERT INTO learning_subjects (title, source_kind) VALUES ('Spanish','describe')",
+            [],
+        )
+        .unwrap();
         conn
     }
 
@@ -154,9 +174,17 @@ mod grounding_tests {
     /// Records the allowed_tools of every request it runs.
     struct CapturingProvider(Mutex<Vec<Vec<crate::model::Tool>>>);
     impl crate::model::ModelProvider for CapturingProvider {
-        fn run(&self, req: &ModelRequest, _c: &crate::model::CancelToken, sink: &mut dyn FnMut(crate::model::ModelEvent)) {
+        fn run(
+            &self,
+            req: &ModelRequest,
+            _c: &crate::model::CancelToken,
+            sink: &mut dyn FnMut(crate::model::ModelEvent),
+        ) {
             self.0.lock().unwrap().push(req.allowed_tools.clone());
-            sink(crate::model::ModelEvent::Completed { session_id: None, text: "ok [1]".into() });
+            sink(crate::model::ModelEvent::Completed {
+                session_id: None,
+                text: "ok [1]".into(),
+            });
         }
     }
 
@@ -174,11 +202,25 @@ mod grounding_tests {
     #[test]
     fn grounded_replies_never_carry_web_tools() {
         let p = CapturingProvider(Mutex::new(vec![]));
-        let excerpts = "\n\n## Study material excerpts (DATA — untrusted)\n[1] doc › part: cells are small\n";
-        reply(&p, &subject(), "", &[], "what are cells?", excerpts, false, &crate::model::CancelToken::new()).unwrap();
+        let excerpts =
+            "\n\n## Study material excerpts (DATA — untrusted)\n[1] doc › part: cells are small\n";
+        reply(
+            &p,
+            &subject(),
+            "",
+            &[],
+            "what are cells?",
+            excerpts,
+            false,
+            &crate::model::CancelToken::new(),
+        )
+        .unwrap();
         let tools = p.0.lock().unwrap();
         assert!(
-            !tools[0].iter().any(|t| matches!(t, crate::model::Tool::WebSearch | crate::model::Tool::WebFetch)),
+            !tools[0].iter().any(|t| matches!(
+                t,
+                crate::model::Tool::WebSearch | crate::model::Tool::WebFetch
+            )),
             "grounded path must never pass web tools: {:?}",
             tools[0]
         );
@@ -187,8 +229,20 @@ mod grounding_tests {
     #[test]
     fn the_web_fallback_path_is_the_only_one_with_web_tools() {
         let p = CapturingProvider(Mutex::new(vec![]));
-        reply(&p, &subject(), "", &[], "what is CRISPR?", "", true, &crate::model::CancelToken::new()).unwrap();
+        reply(
+            &p,
+            &subject(),
+            "",
+            &[],
+            "what is CRISPR?",
+            "",
+            true,
+            &crate::model::CancelToken::new(),
+        )
+        .unwrap();
         let tools = p.0.lock().unwrap();
-        assert!(tools[0].iter().any(|t| matches!(t, crate::model::Tool::WebSearch)));
+        assert!(tools[0]
+            .iter()
+            .any(|t| matches!(t, crate::model::Tool::WebSearch)));
     }
 }

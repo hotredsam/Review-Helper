@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub mod commands;
-pub mod study;
 mod detect;
+pub mod study;
 pub use detect::detect_tech_in_clone;
 
 const SEED_JSON: &str = include_str!("seed_cards.json");
@@ -74,7 +74,9 @@ pub fn get(conn: &Connection, term: &str) -> Result<Option<Card>, String> {
 
 pub fn list(conn: &Connection) -> Result<Vec<Card>, String> {
     let mut stmt = conn
-        .prepare(&format!("SELECT {COLS} FROM learning_cards ORDER BY domain, term"))
+        .prepare(&format!(
+            "SELECT {COLS} FROM learning_cards ORDER BY domain, term"
+        ))
         .map_err(|e| e.to_string())?;
     stmt.query_map([], row_to_card)
         .and_then(Iterator::collect)
@@ -112,7 +114,12 @@ pub fn upsert(
 
 /// Capture an explanation (e.g. a chat answer) as a card, preserving any
 /// existing `when`/`why` so a capture never blanks a richer card.
-pub fn capture(conn: &Connection, term: &str, explanation: &str, domain: &str) -> Result<Card, String> {
+pub fn capture(
+    conn: &Connection,
+    term: &str,
+    explanation: &str,
+    domain: &str,
+) -> Result<Card, String> {
     let explanation = explanation.trim();
     if explanation.is_empty() {
         return Err("Nothing to capture.".into());
@@ -123,7 +130,15 @@ pub fn capture(conn: &Connection, term: &str, explanation: &str, domain: &str) -
     };
     // `source` is constrained by the fixed schema to seed/detected/generated;
     // a captured explanation is generated content.
-    upsert(conn, term, normalize_domain(domain), explanation, &when_md, &why_md, "generated")
+    upsert(
+        conn,
+        term,
+        normalize_domain(domain),
+        explanation,
+        &when_md,
+        &why_md,
+        "generated",
+    )
 }
 
 // ---- On-demand generation (T2) ----
@@ -180,7 +195,11 @@ fn parse_gen_card(text: &str) -> Result<GenCard, String> {
 
 /// Generate a card's content for a term via the model (no DB access). Surfaces
 /// the real failure detail on the offline / unavailable / errored paths.
-pub(crate) fn generate_card(provider: &dyn crate::model::ModelProvider, term: &str, cancel: &crate::model::CancelToken) -> Result<GenCard, String> {
+pub(crate) fn generate_card(
+    provider: &dyn crate::model::ModelProvider,
+    term: &str,
+    cancel: &crate::model::CancelToken,
+) -> Result<GenCard, String> {
     use crate::model::{ModelEvent, ModelRequest};
     let mut req = ModelRequest::planning(format!("Explain this term as a card: {}", term.trim()));
     req.system_append = Some(CARD_SYSTEM.to_string());
@@ -244,7 +263,16 @@ mod tests {
         assert!(get(&conn, "idempotency").unwrap().is_some()); // retrievable, case-insensitive
 
         // Enrich it with when/why, then re-capture: when/why are preserved.
-        upsert(&conn, "Idempotency", "backend", "x", "on retries", "avoids dup writes", "generated").unwrap();
+        upsert(
+            &conn,
+            "Idempotency",
+            "backend",
+            "x",
+            "on retries",
+            "avoids dup writes",
+            "generated",
+        )
+        .unwrap();
         let re = capture(&conn, "Idempotency", "Updated explanation.", "backend").unwrap();
         assert_eq!(re.what_md.as_deref(), Some("Updated explanation."));
         assert_eq!(re.when_md.as_deref(), Some("on retries"));
@@ -257,15 +285,24 @@ mod tests {
     #[test]
     fn parse_gen_card_rejects_incomplete_or_malformed_content() {
         // null coerces to "" via flexible_string -> incomplete -> Err (never dead-end).
-        assert!(parse_gen_card(r#"{"domain":"backend","what":null,"when":"x","why":"y"}"#).is_err());
+        assert!(
+            parse_gen_card(r#"{"domain":"backend","what":null,"when":"x","why":"y"}"#).is_err()
+        );
         // whitespace-only field -> incomplete -> Err.
-        assert!(parse_gen_card(r#"{"domain":"backend","what":"  ","when":"x","why":"y"}"#).is_err());
+        assert!(
+            parse_gen_card(r#"{"domain":"backend","what":"  ","when":"x","why":"y"}"#).is_err()
+        );
         // not JSON at all -> malformed -> Err (user-actionable message, no serde internals).
         let e = parse_gen_card("the model refused").unwrap_err();
-        assert!(!e.contains("expected"), "error should not leak serde internals: {e}");
+        assert!(
+            !e.contains("expected"),
+            "error should not leak serde internals: {e}"
+        );
         // complete content -> Ok.
-        let ok = parse_gen_card(r#"{"domain":"backend","what":"It is X.","when":"When Y.","why":"Because Z."}"#)
-            .unwrap();
+        let ok = parse_gen_card(
+            r#"{"domain":"backend","what":"It is X.","when":"When Y.","why":"Because Z."}"#,
+        )
+        .unwrap();
         assert_eq!(ok.what, "It is X.");
         assert_eq!(normalize_domain(&ok.domain), "backend");
     }
@@ -273,11 +310,23 @@ mod tests {
     #[test]
     #[ignore = "real model card generation; needs auth + uses credits. Run: cargo test -- --ignored"]
     fn real_card_generation() {
-        let card = generate_card(&crate::model::claude::ClaudeCodeProvider::new(), "Bloom filter", &crate::model::CancelToken::new()).unwrap();
+        let card = generate_card(
+            &crate::model::claude::ClaudeCodeProvider::new(),
+            "Bloom filter",
+            &crate::model::CancelToken::new(),
+        )
+        .unwrap();
         assert!(!card.what.trim().is_empty());
         let domains = [
-            "architecture", "frontend", "backend", "pipes", "deployment", "business", "design",
-            "ux", "other",
+            "architecture",
+            "frontend",
+            "backend",
+            "pipes",
+            "deployment",
+            "business",
+            "design",
+            "ux",
+            "other",
         ];
         assert!(domains.contains(&normalize_domain(&card.domain)));
     }

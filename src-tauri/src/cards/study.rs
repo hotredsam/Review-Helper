@@ -61,7 +61,13 @@ pub struct CardMsg {
     pub content: String,
 }
 
-pub fn chat_add(conn: &Connection, project_id: i64, term: &str, role: &str, content: &str) -> Result<(), String> {
+pub fn chat_add(
+    conn: &Connection,
+    project_id: i64,
+    term: &str,
+    role: &str,
+    content: &str,
+) -> Result<(), String> {
     conn.execute(
         "INSERT INTO card_chat_messages (project_id, term, role, content) VALUES (?1, ?2, ?3, ?4)",
         params![project_id, term.trim(), role, content],
@@ -70,14 +76,21 @@ pub fn chat_add(conn: &Connection, project_id: i64, term: &str, role: &str, cont
     Ok(())
 }
 
-pub fn chat_history(conn: &Connection, project_id: i64, term: &str) -> Result<Vec<CardMsg>, String> {
+pub fn chat_history(
+    conn: &Connection,
+    project_id: i64,
+    term: &str,
+) -> Result<Vec<CardMsg>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT role, content FROM card_chat_messages WHERE project_id = ?1 AND term = ?2 COLLATE NOCASE ORDER BY id",
         )
         .map_err(|e| e.to_string())?;
     stmt.query_map(params![project_id, term.trim()], |r| {
-        Ok(CardMsg { role: r.get(0)?, content: r.get(1)? })
+        Ok(CardMsg {
+            role: r.get(0)?,
+            content: r.get(1)?,
+        })
     })
     .and_then(Iterator::collect)
     .map_err(|e| e.to_string())
@@ -85,14 +98,21 @@ pub fn chat_history(conn: &Connection, project_id: i64, term: &str) -> Result<Ve
 
 // ---- model helpers ----
 
-fn run_once(provider: &dyn crate::model::ModelProvider, prompt: String, system: &str, cancel: &crate::model::CancelToken) -> Result<String, String> {
+fn run_once(
+    provider: &dyn crate::model::ModelProvider,
+    prompt: String,
+    system: &str,
+    cancel: &crate::model::CancelToken,
+) -> Result<String, String> {
     let mut req = ModelRequest::planning(prompt);
     req.system_append = Some(system.to_string());
     let mut text = None;
     let mut failure: Option<String> = None;
     provider.run(&req, cancel, &mut |e: ModelEvent| match e {
         ModelEvent::Completed { text: t, .. } => text = Some(t),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => failure = Some(detail),
+        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+            failure = Some(detail)
+        }
         ModelEvent::Stopped => failure = Some("Stopped.".into()),
         _ => {}
     });
@@ -109,10 +129,20 @@ struct Qs {
     questions: Vec<String>,
 }
 
-pub fn generate_questions(provider: &dyn crate::model::ModelProvider, term: &str, cancel: &crate::model::CancelToken) -> Result<Vec<String>, String> {
-    let text = run_once(provider, format!("Concept: {}", term.trim()), PREMADE_SYSTEM, cancel)?;
+pub fn generate_questions(
+    provider: &dyn crate::model::ModelProvider,
+    term: &str,
+    cancel: &crate::model::CancelToken,
+) -> Result<Vec<String>, String> {
+    let text = run_once(
+        provider,
+        format!("Concept: {}", term.trim()),
+        PREMADE_SYSTEM,
+        cancel,
+    )?;
     let json = crate::plan::parse::extract_json(&text).ok_or("No questions JSON in the output.")?;
-    let qs: Qs = serde_json::from_str(json).map_err(|_| "The questions response was malformed.".to_string())?;
+    let qs: Qs = serde_json::from_str(json)
+        .map_err(|_| "The questions response was malformed.".to_string())?;
     let out: Vec<String> = qs
         .questions
         .into_iter()
@@ -128,8 +158,17 @@ pub fn generate_questions(provider: &dyn crate::model::ModelProvider, term: &str
 
 const CLEAN_SYSTEM: &str = r#"The user typed a concept/term to be explained, possibly with typos or awkward grammar. Return ONLY the corrected canonical name of the concept they meant — no quotes, no punctuation, no explanation, nothing else. If it is already correct, return it unchanged."#;
 
-pub fn clean_term(provider: &dyn crate::model::ModelProvider, input: &str, cancel: &crate::model::CancelToken) -> Result<String, String> {
-    let text = run_once(provider, format!("Term: {}", input.trim()), CLEAN_SYSTEM, cancel)?;
+pub fn clean_term(
+    provider: &dyn crate::model::ModelProvider,
+    input: &str,
+    cancel: &crate::model::CancelToken,
+) -> Result<String, String> {
+    let text = run_once(
+        provider,
+        format!("Term: {}", input.trim()),
+        CLEAN_SYSTEM,
+        cancel,
+    )?;
     let cleaned: String = text
         .trim()
         .lines()
@@ -147,7 +186,15 @@ pub fn clean_term(provider: &dyn crate::model::ModelProvider, input: &str, cance
     }
 }
 
-pub fn chat_reply(provider: &dyn crate::model::ModelProvider, term: &str, what: &str, why: &str, history: &[CardMsg], message: &str, cancel: &crate::model::CancelToken) -> Result<String, String> {
+pub fn chat_reply(
+    provider: &dyn crate::model::ModelProvider,
+    term: &str,
+    what: &str,
+    why: &str,
+    history: &[CardMsg],
+    message: &str,
+    cancel: &crate::model::CancelToken,
+) -> Result<String, String> {
     let mut sys = format!(
         "You are explaining the concept '{}' to a builder. Lead with a DIRECT answer to their question, then add brief context. Be concrete and honest; never invent. Stay grounded in this concept.\n\n## Concept (DATA)\n- What: {}\n- Why: {}\n",
         fence_safe(term),
@@ -161,7 +208,11 @@ pub fn chat_reply(provider: &dyn crate::model::ModelProvider, term: &str, what: 
             sys.push_str(&format!("- {who}: {}\n", fence_safe(m.content.trim())));
         }
     }
-    Ok(run_once(provider, message.trim().to_string(), &sys, cancel)?.trim().to_string())
+    Ok(
+        run_once(provider, message.trim().to_string(), &sys, cancel)?
+            .trim()
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -172,7 +223,8 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", [])
+            .unwrap();
         conn
     }
 
@@ -185,7 +237,11 @@ mod tests {
 
         assert!(cached_questions(&conn, "Caching").unwrap().is_empty());
         save_questions(&conn, "Caching", &["What is it?".into(), "When?".into()]).unwrap();
-        assert_eq!(cached_questions(&conn, "caching").unwrap().len(), 2, "case-insensitive lookup");
+        assert_eq!(
+            cached_questions(&conn, "caching").unwrap().len(),
+            2,
+            "case-insensitive lookup"
+        );
     }
 
     #[test]

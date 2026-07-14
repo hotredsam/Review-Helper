@@ -6,26 +6,26 @@ mod assess;
 mod audit;
 mod cards;
 mod chat;
+mod config;
 pub mod context;
+mod db;
 mod decisions;
 mod features;
-mod config;
-mod profile;
-mod transcribe;
-mod db;
 mod github;
 mod grill;
 mod learning;
 pub mod model;
 mod plan;
+mod profile;
 mod projects;
-mod stack;
-mod suggestions;
-mod sync;
-mod util;
 #[cfg(test)]
 mod seed_real;
 mod settings;
+mod stack;
+mod suggestions;
+mod sync;
+mod transcribe;
+mod util;
 
 /// App identity returned to the frontend over the Tauri bridge.
 #[derive(Serialize)]

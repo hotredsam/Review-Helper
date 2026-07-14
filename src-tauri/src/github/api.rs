@@ -104,7 +104,7 @@ pub fn list_repos_with(token: &str) -> Result<Vec<RepoSummary>, String> {
         );
         let resp = client
             .get(url)
-            .bearer_auth(&token)
+            .bearer_auth(token)
             .header("Accept", ACCEPT)
             .header("X-GitHub-Api-Version", API_VERSION)
             .send()
@@ -189,8 +189,16 @@ pub(crate) fn b64encode(input: &[u8]) -> String {
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(T[((n >> 18) & 63) as usize] as char);
         out.push(T[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            T[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -201,7 +209,9 @@ fn enc_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for b in path.bytes() {
         match b {
-            b'/' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'/' | b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -251,8 +261,16 @@ pub fn ensure_branch(owner: &str, repo: &str, branch: &str, from_sha: &str) -> R
 }
 
 /// The blob sha of a file on a branch, or None if it doesn't exist.
-pub fn file_sha(owner: &str, repo: &str, path: &str, branch: &str) -> Result<Option<String>, String> {
-    let resp = req_get(format!("{API}/repos/{owner}/{repo}/contents/{}?ref={branch}", enc_path(path)))?;
+pub fn file_sha(
+    owner: &str,
+    repo: &str,
+    path: &str,
+    branch: &str,
+) -> Result<Option<String>, String> {
+    let resp = req_get(format!(
+        "{API}/repos/{owner}/{repo}/contents/{}?ref={branch}",
+        enc_path(path)
+    ))?;
     if resp.status().as_u16() == 404 {
         return Ok(None);
     }
@@ -260,7 +278,9 @@ pub fn file_sha(owner: &str, repo: &str, path: &str, branch: &str) -> Result<Opt
         return Err(status_error(resp.status()));
     }
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
-    Ok(v.get("sha").and_then(serde_json::Value::as_str).map(String::from))
+    Ok(v.get("sha")
+        .and_then(serde_json::Value::as_str)
+        .map(String::from))
 }
 
 /// Create or update a file on a branch (Contents API). `sha` is required to
@@ -283,7 +303,10 @@ pub fn put_file(
         body["sha"] = serde_json::json!(s);
     }
     let resp = http_client()?
-        .put(format!("{API}/repos/{owner}/{repo}/contents/{}", enc_path(path)))
+        .put(format!(
+            "{API}/repos/{owner}/{repo}/contents/{}",
+            enc_path(path)
+        ))
         .bearer_auth(token()?)
         .header("Accept", ACCEPT)
         .header("X-GitHub-Api-Version", API_VERSION)
@@ -291,7 +314,9 @@ pub fn put_file(
         .send()
         .map_err(|e| e.to_string())?;
     if resp.status().as_u16() == 409 {
-        return Err(format!("'{path}' was modified on GitHub since the preview — re-preview and try again."));
+        return Err(format!(
+            "'{path}' was modified on GitHub since the preview — re-preview and try again."
+        ));
     }
     if !resp.status().is_success() {
         return Err(status_error(resp.status()));
@@ -322,7 +347,9 @@ pub fn commit_files_atomically(
     message: &str,
 ) -> Result<(), String> {
     if branch_head_sha(owner, repo, branch)? != expected_head {
-        return Err("The GitHub branch changed before the atomic commit. Generate a new preview.".into());
+        return Err(
+            "The GitHub branch changed before the atomic commit. Generate a new preview.".into(),
+        );
     }
     let auth = token()?;
     let client = http_client()?;
@@ -365,11 +392,7 @@ pub fn commit_files_atomically(
             .ok_or("GitHub created a blob but returned no identifier.")?;
         entries.push(git_tree_entry(path, Some(sha)));
     }
-    entries.extend(
-        deletions
-            .iter()
-            .map(|path| git_tree_entry(path, None)),
-    );
+    entries.extend(deletions.iter().map(|path| git_tree_entry(path, None)));
 
     let tree_resp = client
         .post(format!("{API}/repos/{owner}/{repo}/git/trees"))
@@ -444,7 +467,9 @@ pub struct GhIssue {
 pub fn list_issues(owner: &str, repo: &str) -> Result<Vec<GhIssue>, String> {
     let mut all = Vec::new();
     for page in 1..=50u32 {
-        let resp = req_get(format!("{API}/repos/{owner}/{repo}/issues?state=all&per_page=100&page={page}"))?;
+        let resp = req_get(format!(
+            "{API}/repos/{owner}/{repo}/issues?state=all&per_page=100&page={page}"
+        ))?;
         if !resp.status().is_success() {
             return Err(status_error(resp.status()));
         }
@@ -454,16 +479,38 @@ pub fn list_issues(owner: &str, repo: &str) -> Result<Vec<GhIssue>, String> {
             if v.get("pull_request").is_some() {
                 continue; // the issues endpoint includes PRs
             }
-            let Some(number) = v.get("number").and_then(serde_json::Value::as_u64) else { continue };
+            let Some(number) = v.get("number").and_then(serde_json::Value::as_u64) else {
+                continue;
+            };
             all.push(GhIssue {
                 number,
-                title: v.get("title").and_then(serde_json::Value::as_str).unwrap_or("").to_string(),
-                body: v.get("body").and_then(serde_json::Value::as_str).unwrap_or("").to_string(),
-                state: v.get("state").and_then(serde_json::Value::as_str).unwrap_or("open").to_string(),
+                title: v
+                    .get("title")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                body: v
+                    .get("body")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                state: v
+                    .get("state")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("open")
+                    .to_string(),
                 labels: v
                     .get("labels")
                     .and_then(serde_json::Value::as_array)
-                    .map(|ls| ls.iter().filter_map(|l| l.get("name").and_then(serde_json::Value::as_str).map(String::from)).collect())
+                    .map(|ls| {
+                        ls.iter()
+                            .filter_map(|l| {
+                                l.get("name")
+                                    .and_then(serde_json::Value::as_str)
+                                    .map(String::from)
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
             });
         }
@@ -475,7 +522,13 @@ pub fn list_issues(owner: &str, repo: &str) -> Result<Vec<GhIssue>, String> {
 }
 
 /// Create an issue. Returns its number.
-pub fn create_issue(owner: &str, repo: &str, title: &str, body: &str, labels: &[&str]) -> Result<u64, String> {
+pub fn create_issue(
+    owner: &str,
+    repo: &str,
+    title: &str,
+    body: &str,
+    labels: &[&str],
+) -> Result<u64, String> {
     let resp = http_client()?
         .post(format!("{API}/repos/{owner}/{repo}/issues"))
         .bearer_auth(token()?)
@@ -488,7 +541,9 @@ pub fn create_issue(owner: &str, repo: &str, title: &str, body: &str, labels: &[
         return Err(status_error(resp.status()));
     }
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
-    v.get("number").and_then(serde_json::Value::as_u64).ok_or_else(|| "Issue created but no number returned.".into())
+    v.get("number")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or_else(|| "Issue created but no number returned.".into())
 }
 
 /// Update an issue's title/body/state/labels (PATCH).
@@ -506,7 +561,9 @@ pub fn update_issue(
         .bearer_auth(token()?)
         .header("Accept", ACCEPT)
         .header("X-GitHub-Api-Version", API_VERSION)
-        .json(&serde_json::json!({ "title": title, "body": body, "state": state, "labels": labels }))
+        .json(
+            &serde_json::json!({ "title": title, "body": body, "state": state, "labels": labels }),
+        )
         .send()
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -533,8 +590,16 @@ pub fn close_issue(owner: &str, repo: &str, number: u64) -> Result<(), String> {
 
 /// List a directory's files on a branch: (path, blob sha). Empty if the dir
 /// doesn't exist.
-pub fn list_dir(owner: &str, repo: &str, path: &str, branch: &str) -> Result<Vec<(String, String)>, String> {
-    let resp = req_get(format!("{API}/repos/{owner}/{repo}/contents/{}?ref={branch}", enc_path(path)))?;
+pub fn list_dir(
+    owner: &str,
+    repo: &str,
+    path: &str,
+    branch: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let resp = req_get(format!(
+        "{API}/repos/{owner}/{repo}/contents/{}?ref={branch}",
+        enc_path(path)
+    ))?;
     if resp.status().as_u16() == 404 {
         return Ok(vec![]);
     }
@@ -552,28 +617,6 @@ pub fn list_dir(owner: &str, repo: &str, path: &str, branch: &str) -> Result<Vec
             ))
         })
         .collect())
-}
-
-/// Delete a file on a branch (Contents API DELETE).
-pub fn delete_file(owner: &str, repo: &str, path: &str, sha: &str, message: &str, branch: &str) -> Result<(), String> {
-    let resp = http_client()?
-        .delete(format!("{API}/repos/{owner}/{repo}/contents/{}", enc_path(path)))
-        .bearer_auth(token()?)
-        .header("Accept", ACCEPT)
-        .header("X-GitHub-Api-Version", API_VERSION)
-        .json(&serde_json::json!({ "message": message, "sha": sha, "branch": branch }))
-        .send()
-        .map_err(|e| e.to_string())?;
-    // SHA mismatch — the file changed on GitHub since the preview. Give the same
-    // actionable, re-preview message put_file already returns.
-    if resp.status().as_u16() == 409 {
-        return Err(format!("'{path}' was modified on GitHub since the preview — re-preview and try again."));
-    }
-    // 404 = already gone — treat as success so a re-run can make progress.
-    if resp.status().as_u16() != 404 && !resp.status().is_success() {
-        return Err(status_error(resp.status()));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -620,7 +663,9 @@ mod tests {
         let repos = list_repos_with(&token).unwrap();
         assert!(!repos.is_empty(), "expected some repos");
         assert!(
-            repos.iter().any(|r| r.full_name.ends_with("/Review-Helper")),
+            repos
+                .iter()
+                .any(|r| r.full_name.ends_with("/Review-Helper")),
             "Review-Helper not in the repo list"
         );
     }
@@ -631,7 +676,10 @@ mod tests {
         let token = gh_token().expect("gh auth token");
         let repo = create_repo_with(&token, "rh-phase3-smoketest", true).unwrap();
         assert!(repo.clone_url.contains("rh-phase3-smoketest"));
-        assert!(!repo.default_branch.is_empty(), "a fresh auto-init repo has a default branch");
+        assert!(
+            !repo.default_branch.is_empty(),
+            "a fresh auto-init repo has a default branch"
+        );
         eprintln!(
             "CREATED {} (private, branch {}) -> {}",
             repo.full_name, repo.default_branch, repo.clone_url

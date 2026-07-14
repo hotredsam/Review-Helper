@@ -62,7 +62,10 @@ pub fn parse_suggestions(text: &str) -> (String, Vec<ParsedSuggestion>) {
                 .map(|v| v.is_object())
                 .unwrap_or(false);
             if is_valid_kind(&kind) && body_is_object {
-                out.push(ParsedSuggestion { kind, payload: body.to_string() });
+                out.push(ParsedSuggestion {
+                    kind,
+                    payload: body.to_string(),
+                });
             }
         }
         rest = &tail[end_idx + END.len()..];
@@ -74,7 +77,9 @@ pub fn parse_suggestions(text: &str) -> (String, Vec<ParsedSuggestion>) {
 fn parse_kind(header: &str) -> Option<String> {
     let i = header.find("kind=")?;
     let after = &header[i + 5..];
-    let end = after.find(|c: char| c == '>' || c.is_whitespace()).unwrap_or(after.len());
+    let end = after
+        .find(|c: char| c == '>' || c.is_whitespace())
+        .unwrap_or(after.len());
     let kind = after[..end].trim().trim_matches('"');
     if kind.is_empty() {
         None
@@ -97,7 +102,10 @@ mod tests {
         assert_eq!(parsed[0].kind, "decision");
         assert_eq!(parsed[1].kind, "feature");
         assert!(visible.starts_with("Sounds like SQLite fits"));
-        assert!(!visible.contains("RH:SUGGESTION"), "blocks stripped from visible reply");
+        assert!(
+            !visible.contains("RH:SUGGESTION"),
+            "blocks stripped from visible reply"
+        );
     }
 
     #[test]

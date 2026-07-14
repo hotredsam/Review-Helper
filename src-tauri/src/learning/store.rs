@@ -84,20 +84,30 @@ pub fn get_subject(conn: &Connection, id: i64) -> Result<Option<SubjectDetail>, 
 }
 
 /// The bounded study source (described goal / upload excerpt) for prompts.
+#[cfg(test)]
 pub fn source_text(conn: &Connection, id: i64) -> Result<String, String> {
     let s: Option<String> = conn
-        .query_row("SELECT source_text FROM learning_subjects WHERE id = ?1", [id], |r| r.get(0))
+        .query_row(
+            "SELECT source_text FROM learning_subjects WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(|e| e.to_string())?
         .flatten();
     Ok(s.unwrap_or_default())
 }
 
+#[cfg(test)]
 pub fn stage(conn: &Connection, id: i64) -> Result<String, String> {
-    conn.query_row("SELECT stage FROM learning_subjects WHERE id = ?1", [id], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Subject not found.".into())
+    conn.query_row(
+        "SELECT stage FROM learning_subjects WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "Subject not found.".into())
 }
 
 pub fn set_stage(conn: &Connection, id: i64, stage: &str) -> Result<(), String> {
@@ -109,18 +119,19 @@ pub fn set_stage(conn: &Connection, id: i64, stage: &str) -> Result<(), String> 
     Ok(())
 }
 
-pub fn touch(conn: &Connection, id: i64) -> Result<(), String> {
-    conn.execute(
-        "UPDATE learning_subjects SET updated_at = datetime('now') WHERE id = ?1",
-        [id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
 pub fn delete_subject(conn: &Connection, id: i64) -> Result<(), String> {
     conn.execute("DELETE FROM learning_subjects WHERE id = ?1", [id])
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Toggle the per-subject web-fallback opt-in.
+pub fn set_web_fallback(conn: &Connection, id: i64, on: bool) -> Result<(), String> {
+    conn.execute(
+        "UPDATE learning_subjects SET web_fallback = ?1 WHERE id = ?2",
+        rusqlite::params![if on { 1 } else { 0 }, id],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -138,7 +149,13 @@ mod tests {
     #[test]
     fn creates_lists_and_advances_subjects() {
         let conn = db();
-        let id = create_subject(&conn, "Spanish A1", "describe", "I want conversational basics").unwrap();
+        let id = create_subject(
+            &conn,
+            "Spanish A1",
+            "describe",
+            "I want conversational basics",
+        )
+        .unwrap();
         let list = list_subjects(&conn).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].stage, "intake");
@@ -146,19 +163,12 @@ mod tests {
 
         set_stage(&conn, id, "proposed").unwrap();
         assert_eq!(stage(&conn, id).unwrap(), "proposed");
-        assert_eq!(source_text(&conn, id).unwrap(), "I want conversational basics");
+        assert_eq!(
+            source_text(&conn, id).unwrap(),
+            "I want conversational basics"
+        );
 
         delete_subject(&conn, id).unwrap();
         assert!(list_subjects(&conn).unwrap().is_empty());
     }
-}
-
-/// Toggle the per-subject web-fallback opt-in.
-pub fn set_web_fallback(conn: &Connection, id: i64, on: bool) -> Result<(), String> {
-    conn.execute(
-        "UPDATE learning_subjects SET web_fallback = ?1 WHERE id = ?2",
-        rusqlite::params![if on { 1 } else { 0 }, id],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
 }

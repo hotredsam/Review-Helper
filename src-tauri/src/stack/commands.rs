@@ -28,7 +28,12 @@ pub fn stack_list(db: State<'_, Db>, project_id: i64) -> Result<Vec<Selection>, 
 }
 
 #[tauri::command]
-pub fn stack_set(db: State<'_, Db>, project_id: i64, pane: String, choice: String) -> Result<(), String> {
+pub fn stack_set(
+    db: State<'_, Db>,
+    project_id: i64,
+    pane: String,
+    choice: String,
+) -> Result<(), String> {
     let mut conn = db.0.lock().map_err(|e| e.to_string())?;
     set_selection(&mut conn, project_id, &pane, &choice)
 }

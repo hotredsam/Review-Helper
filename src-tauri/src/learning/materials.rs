@@ -8,15 +8,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::gen::{extract_json, run_once};
-use crate::model::{CancelToken, ModelProvider};
 use super::store::SubjectDetail;
 use crate::context::fence_safe;
+use crate::model::{CancelToken, ModelProvider};
 
 /// One module's identity + grounding, loaded for generation.
 pub struct ModuleRow {
-    pub id: i64,
     pub subject_id: i64,
-    pub kind: String,
     pub title: String,
     pub summary: Option<String>,
     pub skill: Option<String>,
@@ -25,17 +23,15 @@ pub struct ModuleRow {
 
 pub fn module_row(conn: &Connection, module_id: i64) -> Result<ModuleRow, String> {
     conn.query_row(
-        "SELECT id, subject_id, kind, title, summary, skill, source_excerpt FROM learning_modules WHERE id = ?1",
+        "SELECT subject_id, title, summary, skill, source_excerpt FROM learning_modules WHERE id = ?1",
         [module_id],
         |r| {
             Ok(ModuleRow {
-                id: r.get(0)?,
-                subject_id: r.get(1)?,
-                kind: r.get(2)?,
-                title: r.get(3)?,
-                summary: r.get(4)?,
-                skill: r.get(5)?,
-                source_excerpt: r.get(6)?,
+                subject_id: r.get(0)?,
+                title: r.get(1)?,
+                summary: r.get(2)?,
+                skill: r.get(3)?,
+                source_excerpt: r.get(4)?,
         })
         },
     )
@@ -87,8 +83,19 @@ pub fn notes_get(conn: &Connection, module_id: i64) -> Result<Option<String>, St
     .map_err(|e| e.to_string())
 }
 
-pub(super) fn fetch_notes(provider: &dyn ModelProvider, subject: &SubjectDetail, m: &ModuleRow, learner_profile: &str, cancel: &CancelToken) -> Result<String, String> {
-    let body = run_once(provider, ground(subject, m), &format!("{NOTES_SYSTEM}{learner_profile}"), cancel)?;
+pub(super) fn fetch_notes(
+    provider: &dyn ModelProvider,
+    subject: &SubjectDetail,
+    m: &ModuleRow,
+    learner_profile: &str,
+    cancel: &CancelToken,
+) -> Result<String, String> {
+    let body = run_once(
+        provider,
+        ground(subject, m),
+        &format!("{NOTES_SYSTEM}{learner_profile}"),
+        cancel,
+    )?;
     let body = body.trim();
     if body.is_empty() {
         return Err("The notes came back empty.".into());
@@ -137,14 +144,31 @@ pub fn flashcards_list(conn: &Connection, module_id: i64) -> Result<Vec<Flashcar
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn fetch_flashcards(provider: &dyn ModelProvider, subject: &SubjectDetail, m: &ModuleRow, learner_profile: &str, cancel: &CancelToken) -> Result<Vec<(String, String)>, String> {
-    let text = run_once(provider, ground(subject, m), &format!("{FLASH_SYSTEM}{learner_profile}"), cancel)?;
+pub(super) fn fetch_flashcards(
+    provider: &dyn ModelProvider,
+    subject: &SubjectDetail,
+    m: &ModuleRow,
+    learner_profile: &str,
+    cancel: &CancelToken,
+) -> Result<Vec<(String, String)>, String> {
+    let text = run_once(
+        provider,
+        ground(subject, m),
+        &format!("{FLASH_SYSTEM}{learner_profile}"),
+        cancel,
+    )?;
     let json = extract_json(&text)?;
-    let set: CardSet = serde_json::from_str(json).map_err(|_| "The flashcards were malformed.".to_string())?;
+    let set: CardSet =
+        serde_json::from_str(json).map_err(|_| "The flashcards were malformed.".to_string())?;
     let cards: Vec<(String, String)> = set
         .cards
         .into_iter()
-        .map(|c| (c.front.trim().chars().take(500).collect::<String>(), c.back.trim().chars().take(2000).collect::<String>()))
+        .map(|c| {
+            (
+                c.front.trim().chars().take(500).collect::<String>(),
+                c.back.trim().chars().take(2000).collect::<String>(),
+            )
+        })
         .filter(|(f, b)| !f.is_empty() && !b.is_empty())
         .take(30)
         .collect();
@@ -154,7 +178,13 @@ pub(super) fn fetch_flashcards(provider: &dyn ModelProvider, subject: &SubjectDe
     Ok(cards)
 }
 
-pub(super) fn flashcards_save(conn: &Connection, module_id: i64, subject_id: i64, skill: &str, cards: &[(String, String)]) -> Result<(), String> {
+pub(super) fn flashcards_save(
+    conn: &Connection,
+    module_id: i64,
+    subject_id: i64,
+    skill: &str,
+    cards: &[(String, String)],
+) -> Result<(), String> {
     // One transaction: a mid-loop failure must not cache a truncated deck
     // (the pane would treat the partial set as the finished module forever).
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -182,9 +212,14 @@ pub struct StudyQueue {
 /// New (never-graded) cards allowed into one session alongside the due ones.
 const NEW_CARD_CAP: i64 = 20;
 
-
 fn flashcard_row(r: &rusqlite::Row) -> rusqlite::Result<Flashcard> {
-    Ok(Flashcard { id: r.get(0)?, front: r.get(1)?, back: r.get(2)?, due: r.get(3)?, reps: r.get(4)? })
+    Ok(Flashcard {
+        id: r.get(0)?,
+        front: r.get(1)?,
+        back: r.get(2)?,
+        due: r.get(3)?,
+        reps: r.get(4)?,
+    })
 }
 
 pub(super) fn flashcards_queue(conn: &Connection, module_id: i64) -> Result<StudyQueue, String> {
@@ -217,7 +252,11 @@ pub(super) fn flashcards_queue(conn: &Connection, module_id: i64) -> Result<Stud
         }
     }
     let total: i64 = conn
-        .query_row("SELECT COUNT(*) FROM learning_flashcards WHERE module_id = ?1", [module_id], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM learning_flashcards WHERE module_id = ?1",
+            [module_id],
+            |r| r.get(0),
+        )
         .map_err(|e| e.to_string())?;
     let next_due: Option<String> = conn
         .query_row(
@@ -226,7 +265,11 @@ pub(super) fn flashcards_queue(conn: &Connection, module_id: i64) -> Result<Stud
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    Ok(StudyQueue { cards, total, next_due })
+    Ok(StudyQueue {
+        cards,
+        total,
+        next_due,
+    })
 }
 
 // ---- quiz ----
@@ -262,26 +305,46 @@ pub fn quiz_list(conn: &Connection, module_id: i64) -> Result<Vec<QuizQuestion>,
     let rows = stmt
         .query_map([module_id], |r| {
             let options: String = r.get(2)?;
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, options, r.get::<_, i64>(3)?, r.get::<_, Option<String>>(4)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                options,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
         })
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|e| e.to_string())?;
     Ok(rows
         .into_iter()
-        .map(|(id, question, options, answer_idx, explanation)| QuizQuestion {
-            id,
-            question,
-            options: serde_json::from_str(&options).unwrap_or_default(),
-            answer_idx,
-            explanation,
-        })
+        .map(
+            |(id, question, options, answer_idx, explanation)| QuizQuestion {
+                id,
+                question,
+                options: serde_json::from_str(&options).unwrap_or_default(),
+                answer_idx,
+                explanation,
+            },
+        )
         .collect())
 }
 
-pub(super) fn fetch_quiz(provider: &dyn ModelProvider, subject: &SubjectDetail, m: &ModuleRow, learner_profile: &str, cancel: &CancelToken) -> Result<Vec<ParsedQuiz>, String> {
-    let text = run_once(provider, ground(subject, m), &format!("{QUIZ_SYSTEM}{learner_profile}"), cancel)?;
+pub(super) fn fetch_quiz(
+    provider: &dyn ModelProvider,
+    subject: &SubjectDetail,
+    m: &ModuleRow,
+    learner_profile: &str,
+    cancel: &CancelToken,
+) -> Result<Vec<ParsedQuiz>, String> {
+    let text = run_once(
+        provider,
+        ground(subject, m),
+        &format!("{QUIZ_SYSTEM}{learner_profile}"),
+        cancel,
+    )?;
     let json = extract_json(&text)?;
-    let set: QuizSet = serde_json::from_str(json).map_err(|_| "The quiz was malformed.".to_string())?;
+    let set: QuizSet =
+        serde_json::from_str(json).map_err(|_| "The quiz was malformed.".to_string())?;
     let questions: Vec<ParsedQuiz> = set
         .questions
         .into_iter()
@@ -299,7 +362,13 @@ pub(super) fn fetch_quiz(provider: &dyn ModelProvider, subject: &SubjectDetail, 
     Ok(questions)
 }
 
-pub(super) fn quiz_save(conn: &Connection, module_id: i64, subject_id: i64, skill: &str, questions: &[ParsedQuiz]) -> Result<(), String> {
+pub(super) fn quiz_save(
+    conn: &Connection,
+    module_id: i64,
+    subject_id: i64,
+    skill: &str,
+    questions: &[ParsedQuiz],
+) -> Result<(), String> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     for q in questions {
         let options = serde_json::to_string(&q.options).map_err(|e| e.to_string())?;
@@ -321,7 +390,11 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO learning_subjects (title, source_kind) VALUES ('Math','describe')", []).unwrap();
+        conn.execute(
+            "INSERT INTO learning_subjects (title, source_kind) VALUES ('Math','describe')",
+            [],
+        )
+        .unwrap();
         conn.execute("INSERT INTO learning_modules (subject_id, idx, kind, title, skill) VALUES (1,0,'quiz','Q','algebra')", []).unwrap();
         conn
     }
@@ -333,7 +406,14 @@ mod tests {
         notes_save(&conn, 1, "## Notes\n- a point").unwrap();
         assert!(notes_get(&conn, 1).unwrap().unwrap().contains("a point"));
 
-        flashcards_save(&conn, 1, 1, "algebra", &[("2+2?".into(), "4".into()), ("3*3?".into(), "9".into())]).unwrap();
+        flashcards_save(
+            &conn,
+            1,
+            1,
+            "algebra",
+            &[("2+2?".into(), "4".into()), ("3*3?".into(), "9".into())],
+        )
+        .unwrap();
         let cards = flashcards_list(&conn, 1).unwrap();
         assert_eq!(cards.len(), 2);
         assert_eq!(cards[0].reps, 0);

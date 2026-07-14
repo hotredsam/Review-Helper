@@ -18,14 +18,38 @@ use crate::settings::{load_model_config, ModelConfig};
 #[derive(Serialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ChatEvent {
-    Started { project_id: i64, transcript_id: i64 },
-    Token { project_id: i64, transcript_id: i64, text: String },
-    Tool { project_id: i64, transcript_id: i64, name: String },
-    Done { project_id: i64, transcript_id: i64, reply: String, suggestions: usize },
-    Failed { project_id: i64, transcript_id: i64, detail: String },
+    Started {
+        project_id: i64,
+        transcript_id: i64,
+    },
+    Token {
+        project_id: i64,
+        transcript_id: i64,
+        text: String,
+    },
+    Tool {
+        project_id: i64,
+        transcript_id: i64,
+        name: String,
+    },
+    Done {
+        project_id: i64,
+        transcript_id: i64,
+        reply: String,
+        suggestions: usize,
+    },
+    Failed {
+        project_id: i64,
+        transcript_id: i64,
+        detail: String,
+    },
     /// The user pressed Stop. `partial` is whatever streamed before the kill —
     /// persisted to the transcript when non-empty, so reload matches the screen.
-    Stopped { project_id: i64, transcript_id: i64, partial: String },
+    Stopped {
+        project_id: i64,
+        transcript_id: i64,
+        partial: String,
+    },
 }
 
 /// Start a fresh chat for a project; returns the new transcript id.
@@ -79,7 +103,9 @@ pub fn chat_send(
         let config = load_model_config(&conn);
         let context = format!(
             "{}{}",
-            ProjectContext::assemble(&conn, project_id).map(|c| c.to_prompt()).unwrap_or_default(),
+            ProjectContext::assemble(&conn, project_id)
+                .map(|c| c.to_prompt())
+                .unwrap_or_default(),
             crate::profile::excerpt(&conn, crate::profile::REVIEW_FILE),
         );
         store::set_title_if_empty(&conn, transcript_id, &message)?;
@@ -90,11 +116,26 @@ pub fn chat_send(
     let app = app.clone();
     let report = app.clone();
     crate::util::spawn_guarded(
-        move || run_chat(app, project_id, transcript_id, message, config, context, history, clone_path),
+        move || {
+            run_chat(
+                app,
+                project_id,
+                transcript_id,
+                message,
+                config,
+                context,
+                history,
+                clone_path,
+            )
+        },
         move || {
             let _ = report.emit(
                 "chat-event",
-                &ChatEvent::Failed { project_id, transcript_id, detail: "The chat crashed unexpectedly.".into() },
+                &ChatEvent::Failed {
+                    project_id,
+                    transcript_id,
+                    detail: "The chat crashed unexpectedly.".into(),
+                },
             );
         },
     );
@@ -115,7 +156,10 @@ fn run_chat(
     let emit = |ev: ChatEvent| {
         let _ = app.emit("chat-event", &ev);
     };
-    emit(ChatEvent::Started { project_id, transcript_id });
+    emit(ChatEvent::Started {
+        project_id,
+        transcript_id,
+    });
 
     let mut sys = format!("{CHAT_SYSTEM}\n\n{context}");
     if !history.trim().is_empty() {
@@ -140,11 +184,21 @@ fn run_chat(
     provider_for(&config).run(&req, &token, &mut |event: ModelEvent| match event {
         ModelEvent::AssistantText { text } => {
             streamed.push_str(&text);
-            emit(ChatEvent::Token { project_id, transcript_id, text });
+            emit(ChatEvent::Token {
+                project_id,
+                transcript_id,
+                text,
+            });
         }
-        ModelEvent::ToolUse { name } => emit(ChatEvent::Tool { project_id, transcript_id, name }),
+        ModelEvent::ToolUse { name } => emit(ChatEvent::Tool {
+            project_id,
+            transcript_id,
+            name,
+        }),
         ModelEvent::Completed { text, .. } => final_text = Some(text),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => failure = Some(detail),
+        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+            failure = Some(detail)
+        }
         ModelEvent::Stopped => stopped = true,
         _ => {}
     });
@@ -158,10 +212,18 @@ fn run_chat(
                 let _ = store::add_message(&conn, transcript_id, "assistant", &streamed);
             }
         }
-        return emit(ChatEvent::Stopped { project_id, transcript_id, partial: streamed });
+        return emit(ChatEvent::Stopped {
+            project_id,
+            transcript_id,
+            partial: streamed,
+        });
     }
     if let Some(detail) = failure {
-        return emit(ChatEvent::Failed { project_id, transcript_id, detail });
+        return emit(ChatEvent::Failed {
+            project_id,
+            transcript_id,
+            detail,
+        });
     }
     let text = match final_text {
         Some(t) => t,
@@ -184,7 +246,13 @@ fn run_chat(
     let saved = {
         let mut conn = match db.0.lock() {
             Ok(c) => c,
-            Err(e) => return emit(ChatEvent::Failed { project_id, transcript_id, detail: e.to_string() }),
+            Err(e) => {
+                return emit(ChatEvent::Failed {
+                    project_id,
+                    transcript_id,
+                    detail: e.to_string(),
+                })
+            }
         };
         if let Err(e) = store::add_message(&conn, transcript_id, "assistant", &reply) {
             // The reply is on screen but didn't persist — say so instead of
@@ -211,5 +279,10 @@ fn run_chat(
             }
         }
     };
-    emit(ChatEvent::Done { project_id, transcript_id, reply, suggestions: saved });
+    emit(ChatEvent::Done {
+        project_id,
+        transcript_id,
+        reply,
+        suggestions: saved,
+    });
 }

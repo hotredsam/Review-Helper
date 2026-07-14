@@ -1,6 +1,6 @@
 //! Stack panes — the five build choices (frontend, backend, database,
 //! deployment, pipes). A static catalog (catalog.json) supplies a recommendation
-//! + alternatives + rationale per pane; pre-made stacks (premade.json) fill all
+//! plus alternatives and rationale per pane; pre-made stacks (premade.json) fill all
 //! five at once. Every selection is also recorded as a decision, superseding the
 //! prior active stack decision for that pane so history is kept.
 
@@ -69,9 +69,11 @@ pub struct Selection {
     pub rationale: Option<String>,
 }
 
+type SelectionState = (Option<String>, Option<String>, Option<String>);
+
 /// All five panes with the current selection (choice None if unset).
 pub fn list_selections(conn: &Connection, project_id: i64) -> Result<Vec<Selection>, String> {
-    let mut current: HashMap<String, (Option<String>, Option<String>, Option<String>)> = HashMap::new();
+    let mut current: HashMap<String, SelectionState> = HashMap::new();
     {
         let mut stmt = conn
             .prepare("SELECT pane, choice, alternatives, rationale FROM stack_selections WHERE project_id = ?1")
@@ -95,7 +97,12 @@ pub fn list_selections(conn: &Connection, project_id: i64) -> Result<Vec<Selecti
         .iter()
         .map(|&p| {
             let (choice, alternatives, rationale) = current.remove(p).unwrap_or((None, None, None));
-            Selection { pane: p.to_string(), choice, alternatives, rationale }
+            Selection {
+                pane: p.to_string(),
+                choice,
+                alternatives,
+                rationale,
+            }
         })
         .collect())
 }
@@ -118,7 +125,9 @@ pub fn apply_one(
     }
     let rationale = rationale_for(pane, choice);
     if rationale.is_empty() {
-        return Err(format!("Stack choice '{choice}' is not in the catalog for '{pane}'."));
+        return Err(format!(
+            "Stack choice '{choice}' is not in the catalog for '{pane}'."
+        ));
     }
     let alternatives = alternatives_for(pane, choice);
     conn.execute(
@@ -145,7 +154,12 @@ pub fn apply_one(
 }
 
 /// Override a single pane.
-pub fn set_selection(conn: &mut Connection, project_id: i64, pane: &str, choice: &str) -> Result<(), String> {
+pub fn set_selection(
+    conn: &mut Connection,
+    project_id: i64,
+    pane: &str,
+    choice: &str,
+) -> Result<(), String> {
     if !PANES.contains(&pane) {
         return Err("Unknown stack pane.".into());
     }
@@ -160,10 +174,19 @@ pub fn set_selection(conn: &mut Connection, project_id: i64, pane: &str, choice:
 
 /// Apply a named pre-made stack to all five panes at once.
 pub fn apply_premade(conn: &mut Connection, project_id: i64, name: &str) -> Result<(), String> {
-    let stack = premade().iter().find(|s| s.name == name).ok_or("Unknown stack.")?;
-    let missing: Vec<&str> = PANES.iter().copied().filter(|p| !stack.panes.contains_key(*p)).collect();
+    let stack = premade()
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or("Unknown stack.")?;
+    let missing: Vec<&str> = PANES
+        .iter()
+        .copied()
+        .filter(|p| !stack.panes.contains_key(*p))
+        .collect();
     if !missing.is_empty() {
-        return Err(format!("Pre-made stack '{name}' is missing panes: {missing:?}"));
+        return Err(format!(
+            "Pre-made stack '{name}' is missing panes: {missing:?}"
+        ));
     }
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     for &pane in PANES.iter() {
@@ -186,7 +209,8 @@ mod tests {
         conn
     }
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('K','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('K','new')", [])
+            .unwrap();
         conn.last_insert_rowid()
     }
     fn count(conn: &Connection, sql: &str) -> i64 {
@@ -196,7 +220,10 @@ mod tests {
     #[test]
     fn configs_parse_and_cover_all_panes() {
         for p in PANES {
-            assert!(!catalog().get(p).unwrap().is_empty(), "catalog has options for {p}");
+            assert!(
+                !catalog().get(p).unwrap().is_empty(),
+                "catalog has options for {p}"
+            );
         }
         assert!(premade().len() >= 2);
         let expected: std::collections::HashSet<_> = PANES.iter().copied().collect();
@@ -225,15 +252,32 @@ mod tests {
         assert!(sels.iter().all(|s| s.choice.is_some()), "all five filled");
         assert_eq!(count(&conn, "SELECT count(*) FROM stack_selections"), 5);
         // Selections appear as active decisions (one per pane).
-        assert_eq!(count(&conn, "SELECT count(*) FROM decisions WHERE status='active' AND source_ref='stack'"), 5);
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM decisions WHERE status='active' AND source_ref='stack'"
+            ),
+            5
+        );
 
         // Override one pane: it persists and supersedes the prior stack decision.
         set_selection(&mut conn, pid, "database", "PostgreSQL").unwrap();
-        let db_sel = list_selections(&conn, pid).unwrap().into_iter().find(|s| s.pane == "database").unwrap();
+        let db_sel = list_selections(&conn, pid)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.pane == "database")
+            .unwrap();
         assert_eq!(db_sel.choice.as_deref(), Some("PostgreSQL"));
-        assert_eq!(count(&conn, "SELECT count(*) FROM stack_selections"), 5, "still five (upsert, not insert)");
         assert_eq!(
-            count(&conn, "SELECT count(*) FROM decisions WHERE topic='Stack: database' AND status='active'"),
+            count(&conn, "SELECT count(*) FROM stack_selections"),
+            5,
+            "still five (upsert, not insert)"
+        );
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM decisions WHERE topic='Stack: database' AND status='active'"
+            ),
             1,
             "exactly one active database decision"
         );

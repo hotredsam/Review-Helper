@@ -5,7 +5,7 @@
 //! blocks on the profile.
 
 use crate::model::commands::provider_for;
-use crate::model::{CancelToken, ModelEvent, ModelProvider, ModelRequest};
+use crate::model::{CancelToken, ModelEvent, ModelRequest};
 use crate::settings::load_model_config;
 
 const REFLECT_SYSTEM: &str = r#"You maintain two short "how this user works" profiles from MEASURED evidence. Rewrite both Observations sections (reconcile: keep what's still supported, update what changed, drop what the evidence no longer supports — do not append-only). Rules: every line is one bounded behavioral fact citing its evidence counts, e.g. "- Prefers worked examples first (evidence: 9/11 re-asks followed definition-first explanations)". NEVER personality-type the user (no "visual learner" labels). Each section under 1800 characters. Output ONLY this JSON:
@@ -28,7 +28,10 @@ pub fn run(db: &crate::db::Db) -> Result<String, String> {
         }
         let fresh = super::unreflected_count(&conn);
         if fresh < super::REFLECT_MIN_EVENTS {
-            return Ok(format!("skipped ({fresh} new events, need {})", super::REFLECT_MIN_EVENTS));
+            return Ok(format!(
+                "skipped ({fresh} new events, need {})",
+                super::REFLECT_MIN_EVENTS
+            ));
         }
         // Keep the Facts current regardless of whether the model is reachable.
         let _ = super::write_facts(&conn, super::LEARNER_FILE);
@@ -59,16 +62,22 @@ pub fn run(db: &crate::db::Db) -> Result<String, String> {
     let mut failure: Option<String> = None;
     provider_for(&config).run(&req, &CancelToken::new(), &mut |e: ModelEvent| match e {
         ModelEvent::Completed { text: t, .. } => text = Some(t),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => failure = Some(detail),
+        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+            failure = Some(detail)
+        }
         _ => {}
     });
     let Some(text) = text else {
         // Offline / unavailable: events fold into the next session, Facts stayed fresh.
-        return Ok(format!("model unavailable — facts updated only ({})", failure.unwrap_or_default()));
+        return Ok(format!(
+            "model unavailable — facts updated only ({})",
+            failure.unwrap_or_default()
+        ));
     };
 
     let json = crate::plan::parse::extract_json(&text).ok_or("Reflection returned no JSON.")?;
-    let parsed: Reflection = serde_json::from_str(json).map_err(|_| "Reflection JSON malformed — keeping previous observations.")?;
+    let parsed: Reflection = serde_json::from_str(json)
+        .map_err(|_| "Reflection JSON malformed — keeping previous observations.")?;
     super::write_observations(super::LEARNER_FILE, &parsed.learner_observations)?;
     super::write_observations(super::REVIEW_FILE, &parsed.review_observations)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
@@ -107,7 +116,13 @@ mod tests {
         {
             let conn = db.0.lock().unwrap();
             for _ in 0..(crate::profile::REFLECT_MIN_EVENTS - 1) {
-                crate::profile::record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": true}));
+                crate::profile::record(
+                    &conn,
+                    "quiz_answer",
+                    Some(1),
+                    None,
+                    &serde_json::json!({"correct": true}),
+                );
             }
         }
         let out = super::run(&db).unwrap();
@@ -120,7 +135,13 @@ mod tests {
         {
             let conn = db.0.lock().unwrap();
             for _ in 0..crate::profile::REFLECT_MIN_EVENTS {
-                crate::profile::record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": true}));
+                crate::profile::record(
+                    &conn,
+                    "quiz_answer",
+                    Some(1),
+                    None,
+                    &serde_json::json!({"correct": true}),
+                );
             }
         }
         // Local stub answers "unavailable" — exactly the offline path: no
@@ -128,6 +149,9 @@ mod tests {
         let out = super::run(&db).unwrap();
         assert!(out.starts_with("model unavailable"), "got: {out}");
         let conn = db.0.lock().unwrap();
-        assert!(crate::profile::unreflected_count(&conn) >= crate::profile::REFLECT_MIN_EVENTS, "events not consumed on a failed reflection");
+        assert!(
+            crate::profile::unreflected_count(&conn) >= crate::profile::REFLECT_MIN_EVENTS,
+            "events not consumed on a failed reflection"
+        );
     }
 }

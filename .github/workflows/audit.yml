@@ -5,12 +5,23 @@ on:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: write
+      issues: write
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with: { token: "${{ secrets.GITHUB_TOKEN }}" }
+      - uses: rustsec/audit-check@v2.0.0
+        with:
+          token: "${{ secrets.GITHUB_TOKEN }}"
+          working-directory: src-tauri
   npm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: npm audit --omit=dev --audit-level=high
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.19.0
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high

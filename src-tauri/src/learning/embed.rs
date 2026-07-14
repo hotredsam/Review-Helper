@@ -26,7 +26,9 @@ pub struct OllamaEmbedder {
 
 impl Default for OllamaEmbedder {
     fn default() -> Self {
-        OllamaEmbedder { endpoint: "http://localhost:11434".into() }
+        OllamaEmbedder {
+            endpoint: "http://localhost:11434".into(),
+        }
     }
 }
 
@@ -54,7 +56,9 @@ impl OllamaEmbedder {
             .post(format!("{}/api/embed", self.endpoint))
             .json(&serde_json::json!({ "model": EMBED_MODEL, "input": inputs }))
             .send()
-            .map_err(|e| format!("Ollama isn't reachable ({e}). Start it to enable semantic search."))?;
+            .map_err(|e| {
+                format!("Ollama isn't reachable ({e}). Start it to enable semantic search.")
+            })?;
         if !resp.status().is_success() {
             return Err(format!(
                 "Ollama embedding failed (HTTP {}). Is `{EMBED_MODEL}` pulled? Try: ollama pull {EMBED_MODEL}",
@@ -64,7 +68,10 @@ impl OllamaEmbedder {
         let parsed: Resp = resp.json().map_err(|e| e.to_string())?;
         for v in &parsed.embeddings {
             if v.len() != EMBED_DIM {
-                return Err(format!("Unexpected embedding dimension {} (wanted {EMBED_DIM}).", v.len()));
+                return Err(format!(
+                    "Unexpected embedding dimension {} (wanted {EMBED_DIM}).",
+                    v.len()
+                ));
             }
         }
         Ok(parsed.embeddings)
@@ -76,7 +83,12 @@ impl Embedder for OllamaEmbedder {
         if texts.is_empty() {
             return Ok(vec![]);
         }
-        self.call(texts.iter().map(|t| format!("search_document: {t}")).collect())
+        self.call(
+            texts
+                .iter()
+                .map(|t| format!("search_document: {t}"))
+                .collect(),
+        )
     }
 
     fn embed_query(&self, text: &str) -> Result<Vec<f32>, String> {
@@ -90,7 +102,9 @@ pub fn to_blob(v: &[f32]) -> Vec<u8> {
 }
 
 pub fn from_blob(b: &[u8]) -> Vec<f32> {
-    b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    b.chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
 }
 
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {

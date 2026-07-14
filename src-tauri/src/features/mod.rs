@@ -122,7 +122,8 @@ mod tests {
         conn
     }
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('F','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('F','new')", [])
+            .unwrap();
         conn.last_insert_rowid()
     }
 
@@ -130,7 +131,10 @@ mod tests {
     fn add_lists_and_triages_features() {
         let conn = db();
         let pid = project(&conn);
-        assert!(add(&conn, pid, "  ", "", "text").is_err(), "empty title rejected");
+        assert!(
+            add(&conn, pid, "  ", "", "text").is_err(),
+            "empty title rejected"
+        );
 
         let f = add(&conn, pid, "CSV export", "download the table", "text").unwrap();
         assert_eq!(f.status, "inbox");
@@ -142,7 +146,11 @@ mod tests {
         assert_eq!(pending_count(&conn, pid).unwrap(), 2);
 
         set_status(&conn, pid, f.id, "in_plan").unwrap();
-        assert_eq!(pending_count(&conn, pid).unwrap(), 1, "in_plan no longer pending");
+        assert_eq!(
+            pending_count(&conn, pid).unwrap(),
+            1,
+            "in_plan no longer pending"
+        );
         assert!(set_status(&conn, pid, f.id, "bogus").is_err());
     }
 }

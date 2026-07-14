@@ -8,6 +8,7 @@
 //! styles": that framing is scientifically debunked; we adapt on evidence.
 
 pub mod commands;
+pub mod embed;
 mod gen;
 pub mod ingest;
 pub mod intake;
@@ -15,9 +16,8 @@ pub mod mastery;
 pub mod materials;
 pub mod profile;
 pub mod propose;
-pub mod schedule;
-pub mod embed;
 pub mod retrieve;
+pub mod schedule;
 pub mod sections;
 pub mod store;
 pub mod tutor;

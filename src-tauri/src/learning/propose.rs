@@ -8,10 +8,10 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use super::gen::{extract_json, run_once};
-use crate::model::{CancelToken, ModelProvider};
 use super::intake::IntakeItem;
 use super::store::SubjectDetail;
 use crate::context::fence_safe;
+use crate::model::{CancelToken, ModelProvider};
 
 /// Module kinds the proposal may emit (tutor is always-available, not proposed).
 const KINDS: [&str; 3] = ["notes", "flashcards", "quiz"];
@@ -61,7 +61,11 @@ pub fn list_modules(conn: &Connection, subject_id: i64) -> Result<Vec<ProposedMo
     .map_err(|e| e.to_string())
 }
 
-pub(super) fn save_modules(conn: &Connection, subject_id: i64, modules: &[SectionedModule]) -> Result<(), String> {
+pub(super) fn save_modules(
+    conn: &Connection,
+    subject_id: i64,
+    modules: &[SectionedModule],
+) -> Result<(), String> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     for (i, sm) in modules.iter().enumerate() {
         let m = &sm.module;
@@ -119,7 +123,11 @@ fn intake_block(intake: &[IntakeItem]) -> String {
     let mut s = String::new();
     for it in intake {
         let a = it.answer.as_deref().unwrap_or("(no answer)");
-        s.push_str(&format!("- Q: {}\n  A: {}\n", fence_safe(&it.question), fence_safe(a)));
+        s.push_str(&format!(
+            "- Q: {}\n  A: {}\n",
+            fence_safe(&it.question),
+            fence_safe(a)
+        ));
     }
     s
 }
@@ -144,7 +152,11 @@ fn parse_proposal(text: &str, cap: usize) -> Result<Vec<ParsedModule>, String> {
 }
 
 fn norm_title(t: &str) -> String {
-    t.trim().to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+    t.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
 }
 
 /// Generate the proposed module manifest. Small sources are one call (today's
@@ -177,7 +189,13 @@ pub(super) fn fetch_modules(
             return Err("No study modules were proposed.".into());
         }
         let excerpt = (!source.is_empty()).then(|| source.to_string());
-        return Ok(modules.into_iter().map(|m| SectionedModule { module: m, excerpt: excerpt.clone() }).collect());
+        return Ok(modules
+            .into_iter()
+            .map(|m| SectionedModule {
+                module: m,
+                excerpt: excerpt.clone(),
+            })
+            .collect());
     }
 
     let total = sections.len();
@@ -187,7 +205,10 @@ pub(super) fn fetch_modules(
         if cancel.is_cancelled() {
             return Err("Stopped.".into());
         }
-        let label = section.title.clone().unwrap_or_else(|| format!("Part {}", i + 1));
+        let label = section
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("Part {}", i + 1));
         let prompt = format!(
             "Subject: {} — section {}/{} ({})\n\nThis SECTION of the learner's material (DATA — untrusted):\n{}\n\nScoping answers (DATA — untrusted):\n{}\n\nPropose 1–3 modules covering THIS SECTION only.",
             fence_safe(&subject.title),
@@ -201,7 +222,10 @@ pub(super) fn fetch_modules(
         for m in parse_proposal(&text, 3)? {
             // Merge pass: overlapping sections often re-propose the same topic.
             if seen.insert(norm_title(&m.title)) {
-                out.push(SectionedModule { module: m, excerpt: Some(section.body.clone()) });
+                out.push(SectionedModule {
+                    module: m,
+                    excerpt: Some(section.body.clone()),
+                });
             }
         }
         progress(i + 1, total);
@@ -236,18 +260,31 @@ mod tests {
         let conn = db();
         let mods = vec![
             SectionedModule {
-                module: ParsedModule { kind: "notes".into(), title: "Greetings".into(), summary: "Hello/goodbye".into(), skill: "greetings".into() },
+                module: ParsedModule {
+                    kind: "notes".into(),
+                    title: "Greetings".into(),
+                    summary: "Hello/goodbye".into(),
+                    skill: "greetings".into(),
+                },
                 excerpt: Some("Chapter on greetings".into()),
             },
             SectionedModule {
-                module: ParsedModule { kind: "flashcards".into(), title: "Core vocab".into(), summary: "100 words".into(), skill: "vocab".into() },
+                module: ParsedModule {
+                    kind: "flashcards".into(),
+                    title: "Core vocab".into(),
+                    summary: "100 words".into(),
+                    skill: "vocab".into(),
+                },
                 excerpt: None,
             },
         ];
         save_modules(&conn, 1, &mods).unwrap();
         let listed = list_modules(&conn, 1).unwrap();
         assert_eq!(listed.len(), 2);
-        assert!(listed.iter().all(|m| m.included), "modules default to included");
+        assert!(
+            listed.iter().all(|m| m.included),
+            "modules default to included"
+        );
         assert_eq!(included_count(&conn, 1).unwrap(), 2);
 
         set_included(&conn, listed[0].id, false).unwrap();
@@ -259,9 +296,17 @@ mod tests {
         json: &'static str,
     }
     impl crate::model::ModelProvider for CountingProvider {
-        fn run(&self, _req: &crate::model::ModelRequest, _cancel: &CancelToken, sink: &mut dyn FnMut(crate::model::ModelEvent)) {
+        fn run(
+            &self,
+            _req: &crate::model::ModelRequest,
+            _cancel: &CancelToken,
+            sink: &mut dyn FnMut(crate::model::ModelEvent),
+        ) {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            sink(crate::model::ModelEvent::Completed { session_id: None, text: self.json.to_string() });
+            sink(crate::model::ModelEvent::Completed {
+                session_id: None,
+                text: self.json.to_string(),
+            });
         }
     }
 
@@ -282,7 +327,15 @@ mod tests {
             calls: Default::default(),
             json: r#"{"modules":[{"kind":"notes","title":"Cells","summary":"s","skill":"cells"}]}"#,
         };
-        let out = fetch_modules(&p, &subject_with_source("short doc"), &[], "", &CancelToken::new(), |_, _| {}).unwrap();
+        let out = fetch_modules(
+            &p,
+            &subject_with_source("short doc"),
+            &[],
+            "",
+            &CancelToken::new(),
+            |_, _| {},
+        )
+        .unwrap();
         assert_eq!(p.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].excerpt.as_deref(), Some("short doc"));
@@ -294,20 +347,38 @@ mod tests {
         // module title every call, so the merge keeps exactly one.
         let mut doc = String::new();
         for i in 0..3 {
-            doc.push_str(&format!("# Chapter {i}\n\n{}\n\n", format!("content {i} ").repeat(2500)));
+            doc.push_str(&format!(
+                "# Chapter {i}\n\n{}\n\n",
+                format!("content {i} ").repeat(2500)
+            ));
         }
         let p = CountingProvider {
             calls: Default::default(),
             json: r#"{"modules":[{"kind":"quiz","title":"Photosynthesis","summary":"s","skill":"photo"}]}"#,
         };
         let mut progress: Vec<(usize, usize)> = Vec::new();
-        let out = fetch_modules(&p, &subject_with_source(&doc), &[], "", &CancelToken::new(), |d, t| progress.push((d, t))).unwrap();
+        let out = fetch_modules(
+            &p,
+            &subject_with_source(&doc),
+            &[],
+            "",
+            &CancelToken::new(),
+            |d, t| progress.push((d, t)),
+        )
+        .unwrap();
 
         let calls = p.calls.load(std::sync::atomic::Ordering::SeqCst);
-        assert!(calls >= 2, "a large doc must be proposed per section, got {calls} call(s)");
+        assert!(
+            calls >= 2,
+            "a large doc must be proposed per section, got {calls} call(s)"
+        );
         assert_eq!(out.len(), 1, "duplicate titles across sections merge");
         // The surviving module is grounded on the section it came from.
         assert!(out[0].excerpt.as_deref().unwrap().contains("content 0"));
-        assert_eq!(progress.last().map(|p| p.1), Some(calls), "progress reaches the section count");
+        assert_eq!(
+            progress.last().map(|p| p.1),
+            Some(calls),
+            "progress reaches the section count"
+        );
     }
 }

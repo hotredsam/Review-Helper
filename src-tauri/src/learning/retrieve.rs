@@ -53,22 +53,37 @@ pub struct PreparedDoc {
     pub char_count: i64,
     pub embedded: bool,
     /// (section_path, section_idx, chunk_idx, header, body, embedding blob)
-    pub chunks: Vec<(String, i64, i64, String, String, Option<Vec<u8>>)>,
+    pub chunks: Vec<PreparedChunk>,
 }
+
+/// section path, section index, chunk index, contextual header, body, embedding
+pub type PreparedChunk = (String, i64, i64, String, String, Option<Vec<u8>>);
 
 /// CPU + network half of indexing (chunk + embed) — NO Connection, so callers
 /// never hold the DB lock across the Ollama call.
-pub fn prepare_document(title: &str, kind: &str, text: &str, embedder: Option<&dyn Embedder>) -> PreparedDoc {
+pub fn prepare_document(
+    title: &str,
+    kind: &str,
+    text: &str,
+    embedder: Option<&dyn Embedder>,
+) -> PreparedDoc {
     let sections = split_sections(text, super::sections::SECTION_TARGET_CHARS);
     // Build all chunks first (pure CPU) so the embed batch is one call.
     let mut chunks: Vec<(String, i64, i64, String, String)> = Vec::new(); // (section_path, section_idx, chunk_idx, header, body)
     for (si, section) in sections.iter().enumerate() {
-        let path = section.title.clone().unwrap_or_else(|| format!("Part {}", si + 1));
+        let path = section
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("Part {}", si + 1));
         let subs = split_sections(&section.body, CHUNK_TARGET);
         let n = subs.len();
         let mut prev_tail = String::new();
         for (ci, sub) in subs.into_iter().enumerate() {
-            let body = if prev_tail.is_empty() { sub.body.clone() } else { format!("{prev_tail}{}", sub.body) };
+            let body = if prev_tail.is_empty() {
+                sub.body.clone()
+            } else {
+                format!("{prev_tail}{}", sub.body)
+            };
             prev_tail = sub
                 .body
                 .chars()
@@ -85,8 +100,10 @@ pub fn prepare_document(title: &str, kind: &str, text: &str, embedder: Option<&d
 
     let embeddings: Option<Vec<Vec<f32>>> = match embedder {
         Some(e) => {
-            let inputs: Vec<String> =
-                chunks.iter().map(|(_, _, _, h, b)| format!("{h}\n{b}")).collect();
+            let inputs: Vec<String> = chunks
+                .iter()
+                .map(|(_, _, _, h, b)| format!("{h}\n{b}"))
+                .collect();
             match e.embed_documents(&inputs) {
                 Ok(v) if v.len() == chunks.len() => Some(v),
                 _ => None, // degrade to FTS-only rather than failing the upload
@@ -126,8 +143,11 @@ pub(crate) fn store_document_rows(
         .optional()
         .map_err(|e| e.to_string())?
     {
-        conn.execute("DELETE FROM learning_chunks WHERE document_id = ?1", [old_doc])
-            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM learning_chunks WHERE document_id = ?1",
+            [old_doc],
+        )
+        .map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM learning_documents WHERE id = ?1", [old_doc])
             .map_err(|e| e.to_string())?;
     }
@@ -156,6 +176,7 @@ pub(crate) fn store_document_rows(
 
 /// SQL half: replace-by-title inside one transaction (cancel/rollback safe,
 /// FTS kept in sync by the triggers).
+#[cfg(test)]
 pub fn store_document(
     conn: &Connection,
     subject_id: i64,
@@ -169,6 +190,7 @@ pub fn store_document(
 
 /// Convenience for tests and same-thread callers (embeds while holding the
 /// caller's connection — production commands use prepare + store instead).
+#[cfg(test)]
 pub fn index_document(
     conn: &Connection,
     subject_id: i64,
@@ -204,19 +226,23 @@ fn fts_top(conn: &Connection, subject_id: i64, query: &str, k: usize) -> Vec<(i6
     ) else {
         return vec![];
     };
-    stmt.query_map(params![q, subject_id, k as i64], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)? as f32)))
-        .map(|rows| rows.filter_map(Result::ok).collect())
-        .unwrap_or_default()
+    stmt.query_map(params![q, subject_id, k as i64], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)? as f32))
+    })
+    .map(|rows| rows.filter_map(Result::ok).collect())
+    .unwrap_or_default()
 }
 
 fn cosine_top(conn: &Connection, subject_id: i64, query_vec: &[f32], k: usize) -> Vec<(i64, f32)> {
-    let Ok(mut stmt) =
-        conn.prepare("SELECT id, embedding FROM learning_chunks WHERE subject_id = ?1 AND embedding IS NOT NULL")
-    else {
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT id, embedding FROM learning_chunks WHERE subject_id = ?1 AND embedding IS NOT NULL",
+    ) else {
         return vec![];
     };
     let mut scored: Vec<(i64, f32)> = stmt
-        .query_map([subject_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
+        .query_map([subject_id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })
         .map(|rows| {
             rows.filter_map(Result::ok)
                 .map(|(id, blob)| (id, cosine(query_vec, &from_blob(&blob))))
@@ -240,7 +266,12 @@ fn load_chunk(conn: &Connection, id: i64) -> Option<(i64, String, String, String
 /// Hybrid search for a subject. `query` should already include conversational
 /// context (the deterministic rewrite: current message + previous user turn
 /// when the message is a short follow-up).
-pub fn search(conn: &Connection, query_vec: Option<&[f32]>, subject_id: i64, query: &str) -> Retrieval {
+pub fn search(
+    conn: &Connection,
+    query_vec: Option<&[f32]>,
+    subject_id: i64,
+    query: &str,
+) -> Retrieval {
     let fts = fts_top(conn, subject_id, query, TOP_K);
     let (vec_hits, semantic, top_cos) = match query_vec {
         Some(qv) => {
@@ -267,9 +298,14 @@ pub fn search(conn: &Connection, query_vec: Option<&[f32]>, subject_id: i64, que
     let mut taken: Vec<(i64, i64, i64)> = Vec::new(); // (doc, section, chunk)
     let mut used = 0usize;
     for (id, score) in ranked {
-        let Some((doc, path, header, body, si, ci)) = load_chunk(conn, id) else { continue };
+        let Some((doc, path, header, body, si, ci)) = load_chunk(conn, id) else {
+            continue;
+        };
         // An immediate neighbor of an already-taken chunk is mostly overlap.
-        if taken.iter().any(|(d, s, c)| *d == doc && *s == si && (ci - c).abs() <= 1) {
+        if taken
+            .iter()
+            .any(|(d, s, c)| *d == doc && *s == si && (ci - c).abs() <= 1)
+        {
             continue;
         }
         if used + body.len() > CONTEXT_CAP_CHARS && !hits.is_empty() {
@@ -277,7 +313,13 @@ pub fn search(conn: &Connection, query_vec: Option<&[f32]>, subject_id: i64, que
         }
         used += body.len();
         taken.push((doc, si, ci));
-        hits.push(Hit { chunk_id: id, section_path: path, header, body, score });
+        hits.push(Hit {
+            chunk_id: id,
+            section_path: path,
+            header,
+            body,
+            score,
+        });
         if hits.len() >= 8 {
             break;
         }
@@ -285,7 +327,10 @@ pub fn search(conn: &Connection, query_vec: Option<&[f32]>, subject_id: i64, que
 
     // Confidence: agreement + strength. Both retrievers contributing and a
     // solid top cosine reads as confident; FTS-only or thin overlap doesn't.
-    let overlap = fts.iter().filter(|(id, _)| vec_hits.iter().any(|(v, _)| v == id)).count();
+    let overlap = fts
+        .iter()
+        .filter(|(id, _)| vec_hits.iter().any(|(v, _)| v == id))
+        .count();
     let confidence = if hits.is_empty() {
         0.0
     } else if semantic {
@@ -294,7 +339,11 @@ pub fn search(conn: &Connection, query_vec: Option<&[f32]>, subject_id: i64, que
         0.35 // keyword-only: usable, but always worth a grade when stakes allow
     };
 
-    Retrieval { hits, confidence, semantic }
+    Retrieval {
+        hits,
+        confidence,
+        semantic,
+    }
 }
 
 /// Render hits as the fenced excerpts block + citation labels for the UI.
@@ -304,36 +353,15 @@ pub fn excerpts_block(hits: &[Hit]) -> (String, Vec<String>) {
     );
     let mut labels = Vec::new();
     for (i, h) in hits.iter().enumerate() {
-        block.push_str(&format!("[{}] {}: {}\n", i + 1, h.header, crate::context::fence_safe(&h.body)));
+        block.push_str(&format!(
+            "[{}] {}: {}\n",
+            i + 1,
+            h.header,
+            crate::context::fence_safe(&h.body)
+        ));
         labels.push(h.header.clone());
     }
     (block, labels)
-}
-
-/// Chunks for this subject that still need embeddings (Ollama was down at
-/// ingest). Called opportunistically; one batched call.
-pub fn backfill_embeddings(conn: &Connection, embedder: &dyn Embedder, subject_id: i64) -> Result<usize, String> {
-    let mut stmt = conn
-        .prepare("SELECT id, header, body FROM learning_chunks WHERE subject_id = ?1 AND embedding IS NULL LIMIT 256")
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<(i64, String, String)> = stmt
-        .query_map([subject_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .map_err(|e| e.to_string())?
-        .filter_map(Result::ok)
-        .collect();
-    drop(stmt);
-    if rows.is_empty() {
-        return Ok(0);
-    }
-    let inputs: Vec<String> = rows.iter().map(|(_, h, b)| format!("{h}\n{b}")).collect();
-    let vecs = embedder.embed_documents(&inputs)?;
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    for ((id, _, _), v) in rows.iter().zip(vecs.iter()) {
-        tx.execute("UPDATE learning_chunks SET embedding = ?1 WHERE id = ?2", params![to_blob(v), id])
-            .map_err(|e| e.to_string())?;
-    }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(rows.len())
 }
 
 #[cfg(test)]
@@ -364,13 +392,28 @@ mod tests {
     #[test]
     fn indexes_chunks_with_headers_and_replaces_on_reupload() {
         let conn = db();
-        let n1 = index_document(&conn, 1, "bio.pdf", "pdf", &corpus(), Some(&FakeEmbedder)).unwrap();
+        let n1 =
+            index_document(&conn, 1, "bio.pdf", "pdf", &corpus(), Some(&FakeEmbedder)).unwrap();
         assert!(n1 > 3, "expected multiple chunks, got {n1}");
-        let n2 = index_document(&conn, 1, "bio.pdf", "pdf", &corpus(), Some(&FakeEmbedder)).unwrap();
-        let total: i64 = conn.query_row("SELECT COUNT(*) FROM learning_chunks WHERE subject_id = 1", [], |r| r.get(0)).unwrap();
+        let n2 =
+            index_document(&conn, 1, "bio.pdf", "pdf", &corpus(), Some(&FakeEmbedder)).unwrap();
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM learning_chunks WHERE subject_id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(total as usize, n2, "re-upload replaces, never duplicates");
-        let header: String = conn.query_row("SELECT header FROM learning_chunks LIMIT 1", [], |r| r.get(0)).unwrap();
-        assert!(header.contains("bio.pdf › "), "contextual header present: {header}");
+        let header: String = conn
+            .query_row("SELECT header FROM learning_chunks LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(
+            header.contains("bio.pdf › "),
+            "contextual header present: {header}"
+        );
     }
 
     #[test]
@@ -380,7 +423,11 @@ mod tests {
         let r = search(&conn, None, 1, "XK-42b allele");
         assert!(!r.semantic);
         assert!(!r.hits.is_empty(), "FTS-only must still retrieve");
-        assert!(r.hits[0].body.contains("XK-42b"), "got: {}", r.hits[0].header);
+        assert!(
+            r.hits[0].body.contains("XK-42b"),
+            "got: {}",
+            r.hits[0].header
+        );
         assert!(r.confidence < 0.5, "keyword-only is never high-confidence");
     }
 
@@ -393,7 +440,10 @@ mod tests {
         let a = search(&conn, Some(&qv), 1, q);
         let b = search(&conn, Some(&qv), 1, q);
         assert!(a.semantic);
-        assert!(a.hits.iter().any(|h| h.body.contains("Calvin cycle")), "vector side should surface the Calvin chunk");
+        assert!(
+            a.hits.iter().any(|h| h.body.contains("Calvin cycle")),
+            "vector side should surface the Calvin chunk"
+        );
         assert_eq!(
             a.hits.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
             b.hits.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
@@ -429,13 +479,20 @@ mod tests {
             gold.iter()
                 .filter(|(q, want)| {
                     let qv = use_embed.then(|| FakeEmbedder.embed_query(q).unwrap());
-                    search(&conn, qv.as_deref(), 1, q).hits.iter().take(3).any(|h| h.body.contains(want))
+                    search(&conn, qv.as_deref(), 1, q)
+                        .hits
+                        .iter()
+                        .take(3)
+                        .any(|h| h.body.contains(want))
                 })
                 .count()
         };
         let hybrid = hit_at_3(true);
         let fts_only = hit_at_3(false);
-        assert!(hybrid >= fts_only, "hybrid {hybrid} must be >= keyword-only {fts_only}");
+        assert!(
+            hybrid >= fts_only,
+            "hybrid {hybrid} must be >= keyword-only {fts_only}"
+        );
         // The committed floor: regressions below this fail CI.
         assert!(hybrid >= 4, "hybrid hit@3 floor is 4/5, got {hybrid}/5");
     }

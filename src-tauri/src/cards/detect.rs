@@ -71,15 +71,25 @@ fn mentions(haystack: &str, word: &str) -> bool {
 /// Scan a clone's manifests for known tech and add detected-tech cards (content
 /// generated on demand). Returns the number added. Refuses to follow symlinks
 /// out of the clone (treats the clone as untrusted).
-pub fn detect_tech_in_clone(conn: &Connection, clone_path: &str, project_id: Option<i64>) -> Result<usize, String> {
+pub fn detect_tech_in_clone(
+    conn: &Connection,
+    clone_path: &str,
+    project_id: Option<i64>,
+) -> Result<usize, String> {
     let root = std::path::Path::new(clone_path);
     let canon_root = match std::fs::canonicalize(root) {
         Ok(r) => r,
         Err(_) => return Ok(0), // clone path missing/unreadable — nothing to detect
     };
     let manifests = [
-        "package.json", "Cargo.toml", "requirements.txt", "pyproject.toml", "go.mod", "Gemfile",
-        "composer.json", "pom.xml",
+        "package.json",
+        "Cargo.toml",
+        "requirements.txt",
+        "pyproject.toml",
+        "go.mod",
+        "Gemfile",
+        "composer.json",
+        "pom.xml",
     ];
     let mut haystack = String::new();
     for m in manifests {
@@ -147,7 +157,10 @@ mod tests {
         assert!(added >= 2);
         assert!(get(&conn, "React").unwrap().is_some());
         assert!(get(&conn, "Express").unwrap().is_some());
-        assert_eq!(get(&conn, "React").unwrap().unwrap().source.as_deref(), Some("detected"));
+        assert_eq!(
+            get(&conn, "React").unwrap().unwrap().source.as_deref(),
+            Some("detected")
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -174,7 +187,10 @@ mod tests {
         std::os::unix::fs::symlink(&outside, clone.join("package.json")).unwrap();
 
         let added = detect_tech_in_clone(&conn, clone.to_str().unwrap(), None).unwrap();
-        assert_eq!(added, 0, "a symlinked manifest escaping the clone must not be read");
+        assert_eq!(
+            added, 0,
+            "a symlinked manifest escaping the clone must not be read"
+        );
         assert!(get(&conn, "React").unwrap().is_none());
 
         std::fs::remove_dir_all(&base).ok();

@@ -19,7 +19,12 @@ pub struct ProfileSnapshot {
 }
 
 /// Record a quiz attempt (drives accuracy + pace).
-pub fn record_attempt(conn: &Connection, subject_id: i64, correct: bool, latency_ms: i64) -> Result<(), String> {
+pub fn record_attempt(
+    conn: &Connection,
+    subject_id: i64,
+    correct: bool,
+    latency_ms: i64,
+) -> Result<(), String> {
     let lat = latency_ms.clamp(0, 600_000); // cap absurd values (tab left open)
     conn.execute(
         "INSERT INTO learning_profile (subject_id, total_attempts, total_correct, total_latency_ms) VALUES (?1, 1, ?2, ?3) \
@@ -55,7 +60,11 @@ pub fn snapshot(conn: &Connection, subject_id: i64) -> Result<ProfileSnapshot, S
     Ok(ProfileSnapshot {
         attempts,
         correct,
-        accuracy: if attempts > 0 { correct as f64 / attempts as f64 } else { 0.0 },
+        accuracy: if attempts > 0 {
+            correct as f64 / attempts as f64
+        } else {
+            0.0
+        },
         flashcard_reviews: reviews,
         avg_latency_ms: if attempts > 0 { latency / attempts } else { 0 },
         skills: mastery::list(conn, subject_id)?,
@@ -82,12 +91,18 @@ pub fn snapshot_prompt(conn: &Connection, subject_id: i64) -> Result<String, Str
         ));
     }
     if s.flashcard_reviews > 0 {
-        out.push_str(&format!("- Flashcard reviews completed: {}\n", s.flashcard_reviews));
+        out.push_str(&format!(
+            "- Flashcard reviews completed: {}\n",
+            s.flashcard_reviews
+        ));
     }
     if !s.skills.is_empty() {
         out.push_str("- Per-skill mastery (Bayesian estimate, 0–1):\n");
         for sk in &s.skills {
-            out.push_str(&format!("  - {}: {:.2} (n={})\n", sk.skill, sk.p_known, sk.n_obs));
+            out.push_str(&format!(
+                "  - {}: {:.2} (n={})\n",
+                sk.skill, sk.p_known, sk.n_obs
+            ));
         }
     }
     out.push_str("Use these to pitch difficulty and pacing; favour skills with low mastery. Do not infer personality or a learning style.\n");
@@ -102,14 +117,21 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO learning_subjects (title, source_kind) VALUES ('M','describe')", []).unwrap();
+        conn.execute(
+            "INSERT INTO learning_subjects (title, source_kind) VALUES ('M','describe')",
+            [],
+        )
+        .unwrap();
         conn
     }
 
     #[test]
     fn aggregates_attempts_and_renders_a_bounded_prompt() {
         let conn = db();
-        assert!(snapshot_prompt(&conn, 1).unwrap().is_empty(), "no evidence → empty (no invented signals)");
+        assert!(
+            snapshot_prompt(&conn, 1).unwrap().is_empty(),
+            "no evidence → empty (no invented signals)"
+        );
 
         record_attempt(&conn, 1, true, 4000).unwrap();
         record_attempt(&conn, 1, false, 6000).unwrap();

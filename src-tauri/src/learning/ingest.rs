@@ -23,7 +23,10 @@ pub fn extract_pdf(bytes: &[u8]) -> Result<String, String> {
     })?;
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err("That PDF has no selectable text (it may be scanned images). Paste the text instead.".into());
+        return Err(
+            "That PDF has no selectable text (it may be scanned images). Paste the text instead."
+                .into(),
+        );
     }
     if trimmed.chars().count() > MAX_CHARS {
         return Err("That document is enormous (over 2M characters). Split it and upload the part you're studying.".into());
@@ -40,6 +43,9 @@ mod tests {
         assert!(extract_pdf(&[]).is_err(), "empty input is a clean error");
         // Random non-PDF bytes must not panic the process — just error.
         let garbage: Vec<u8> = (0..256u32).map(|i| (i % 256) as u8).collect();
-        assert!(extract_pdf(&garbage).is_err(), "non-PDF bytes error, never panic");
+        assert!(
+            extract_pdf(&garbage).is_err(),
+            "non-PDF bytes error, never panic"
+        );
     }
 }

@@ -72,7 +72,8 @@ mod tests {
     }
 
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('D','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('D','new')", [])
+            .unwrap();
         conn.last_insert_rowid()
     }
 

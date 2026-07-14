@@ -12,7 +12,11 @@ pub fn decisions_list(db: State<'_, Db>, project_id: i64) -> Result<Vec<Decision
 }
 
 #[tauri::command]
-pub fn decision_supersede(db: State<'_, Db>, project_id: i64, decision_id: i64) -> Result<(), String> {
+pub fn decision_supersede(
+    db: State<'_, Db>,
+    project_id: i64,
+    decision_id: i64,
+) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     supersede(&conn, project_id, decision_id)
 }

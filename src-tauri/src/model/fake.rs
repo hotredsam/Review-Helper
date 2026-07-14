@@ -61,7 +61,10 @@ mod tests {
         let provider = FakeProvider::echo();
         let events = collect(&provider, &ModelRequest::planning("hello"));
 
-        assert!(matches!(events.first().unwrap(), ModelEvent::Started { .. }));
+        assert!(matches!(
+            events.first().unwrap(),
+            ModelEvent::Started { .. }
+        ));
         assert!(events.last().unwrap().is_terminal());
         // exactly one terminal event, and it is last
         assert_eq!(events.iter().filter(|e| e.is_terminal()).count(), 1);
@@ -81,10 +84,10 @@ mod tests {
     fn planning_request_uses_the_read_only_allow_list() {
         let req = ModelRequest::planning("x");
         assert_eq!(req.allowed_tools, READ_ONLY_TOOLS.to_vec());
-        assert!(!req
-            .allowed_tools
-            .iter()
-            .any(|tool| matches!(tool, crate::model::Tool::WebSearch | crate::model::Tool::WebFetch)));
+        assert!(!req.allowed_tools.iter().any(|tool| matches!(
+            tool,
+            crate::model::Tool::WebSearch | crate::model::Tool::WebFetch
+        )));
     }
 
     #[test]

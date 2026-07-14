@@ -19,12 +19,21 @@ fn key(project_id: i64) -> String {
 }
 
 /// Append a "source produced plan version N" entry.
-pub fn record(conn: &Connection, project_id: i64, version: i64, source: &str) -> Result<(), String> {
+pub fn record(
+    conn: &Connection,
+    project_id: i64,
+    version: i64,
+    source: &str,
+) -> Result<(), String> {
     let mut entries = list(conn, project_id)?;
     let at: String = conn
         .query_row("SELECT datetime('now')", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    entries.push(AuditEntry { version, source: source.to_string(), at });
+    entries.push(AuditEntry {
+        version,
+        source: source.to_string(),
+        at,
+    });
     // FIFO cap so the kv cell + read-modify-write stay bounded.
     const MAX_ENTRIES: usize = 50;
     if entries.len() > MAX_ENTRIES {
@@ -43,7 +52,11 @@ pub fn record(conn: &Connection, project_id: i64, version: i64, source: &str) ->
 /// The audit trail for a project (oldest first), or empty.
 pub fn list(conn: &Connection, project_id: i64) -> Result<Vec<AuditEntry>, String> {
     let raw: Option<String> = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", params![key(project_id)], |r| r.get(0))
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key(project_id)],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(|e| e.to_string())?;
     match raw {
@@ -69,7 +82,14 @@ mod tests {
 
         let p1 = list(&conn, 1).unwrap();
         assert_eq!(p1.len(), 2);
-        assert_eq!(p1[0], AuditEntry { version: 1, source: "analyze".into(), at: p1[0].at.clone() });
+        assert_eq!(
+            p1[0],
+            AuditEntry {
+                version: 1,
+                source: "analyze".into(),
+                at: p1[0].at.clone()
+            }
+        );
         assert_eq!(p1[1].version, 2);
         assert_eq!(p1[1].source, "update");
         assert_eq!(list(&conn, 2).unwrap().len(), 1, "scoped per project");

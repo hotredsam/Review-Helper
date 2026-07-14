@@ -25,7 +25,12 @@ pub struct SkillMastery {
 
 /// Apply one observation to a skill's mastery and persist it; returns the updated
 /// P(known). A no-op (returns the prior) for an empty skill tag.
-pub fn update(conn: &Connection, subject_id: i64, skill: &str, correct: bool) -> Result<f64, String> {
+pub fn update(
+    conn: &Connection,
+    subject_id: i64,
+    skill: &str,
+    correct: bool,
+) -> Result<f64, String> {
     let skill = skill.trim();
     if skill.is_empty() {
         return Ok(P_INIT);
@@ -62,7 +67,11 @@ pub fn list(conn: &Connection, subject_id: i64) -> Result<Vec<SkillMastery>, Str
         .prepare("SELECT skill, p_known, n_obs FROM learning_skill_mastery WHERE subject_id = ?1 ORDER BY skill")
         .map_err(|e| e.to_string())?;
     stmt.query_map([subject_id], |r| {
-        Ok(SkillMastery { skill: r.get(0)?, p_known: r.get(1)?, n_obs: r.get(2)? })
+        Ok(SkillMastery {
+            skill: r.get(0)?,
+            p_known: r.get(1)?,
+            n_obs: r.get(2)?,
+        })
     })
     .and_then(Iterator::collect)
     .map_err(|e| e.to_string())
@@ -76,7 +85,11 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO learning_subjects (title, source_kind) VALUES ('M','describe')", []).unwrap();
+        conn.execute(
+            "INSERT INTO learning_subjects (title, source_kind) VALUES ('M','describe')",
+            [],
+        )
+        .unwrap();
         conn
     }
 
@@ -84,7 +97,10 @@ mod tests {
     fn correct_answers_raise_mastery_wrong_ones_lower_it() {
         let conn = db();
         let p0 = update(&conn, 1, "vectors", true).unwrap();
-        assert!(p0 > P_INIT, "a correct answer raises mastery above the prior");
+        assert!(
+            p0 > P_INIT,
+            "a correct answer raises mastery above the prior"
+        );
         let p1 = update(&conn, 1, "vectors", true).unwrap();
         assert!(p1 > p0, "consecutive correct answers keep raising it");
 

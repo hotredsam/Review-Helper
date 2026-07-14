@@ -81,12 +81,20 @@ pub fn merge_user(plan_summary: &str, answers: &[(String, String)], features: &[
     let answers_block = if answers.is_empty() {
         "None.".to_string()
     } else {
-        answers.iter().map(|(q, a)| format!("- Q: {q}\n  A: {a}")).collect::<Vec<_>>().join("\n")
+        answers
+            .iter()
+            .map(|(q, a)| format!("- Q: {q}\n  A: {a}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     let features_block = if features.is_empty() {
         "None.".to_string()
     } else {
-        features.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n")
+        features
+            .iter()
+            .map(|f| format!("- {f}"))
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     format!(
         "== CURRENT PLAN (preserve these phases; keep titles VERBATIM) ==\n{}\n\n\

@@ -9,9 +9,7 @@ use serde_json::Value;
 pub mod commands;
 pub mod generate;
 
-pub use generate::{
-    grill_user, parse_questions, select_topics, GenQuestion, GRILL_SYSTEM,
-};
+pub use generate::{grill_user, parse_questions, select_topics, GenQuestion, GRILL_SYSTEM};
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Question {
@@ -27,11 +25,18 @@ pub struct Question {
 
 /// Persist a generated batch as open questions, atomically. Returns the count
 /// added (a mid-batch failure rolls back — no orphan rows / half-saved batch).
-pub fn save_questions(conn: &mut Connection, project_id: i64, qs: &[GenQuestion]) -> Result<usize, String> {
+pub fn save_questions(
+    conn: &mut Connection,
+    project_id: i64,
+    qs: &[GenQuestion],
+) -> Result<usize, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut added = 0;
     for q in qs {
-        let ui_spec = q.ui_spec.as_ref().and_then(|s| serde_json::to_string(s).ok());
+        let ui_spec = q
+            .ui_spec
+            .as_ref()
+            .and_then(|s| serde_json::to_string(s).ok());
         tx.execute(
             "INSERT INTO questions (project_id, dimension, bank_topic, text, recommended_answer, ui_spec, doc_ref, status) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open')",
@@ -67,7 +72,9 @@ pub fn list_questions(conn: &Connection, project_id: i64) -> Result<Vec<Question
             bank_topic: r.get(2)?,
             text: r.get(3)?,
             recommended_answer: r.get(4)?,
-            ui_spec: r.get::<_, Option<String>>(5)?.and_then(|s| serde_json::from_str(&s).ok()),
+            ui_spec: r
+                .get::<_, Option<String>>(5)?
+                .and_then(|s| serde_json::from_str(&s).ok()),
             doc_ref: r.get(6)?,
             status: r.get(7)?,
         })
@@ -123,7 +130,12 @@ pub fn answer_question(
 
 /// Set a question's status (dismiss as not_relevant/unknown, soft-delete, or
 /// reopen). Answered status is set via `answer_question`, not here.
-pub fn set_status(conn: &Connection, project_id: i64, question_id: i64, status: &str) -> Result<(), String> {
+pub fn set_status(
+    conn: &Connection,
+    project_id: i64,
+    question_id: i64,
+    status: &str,
+) -> Result<(), String> {
     const ALLOWED: [&str; 4] = ["open", "not_relevant", "unknown", "deleted"];
     if !ALLOWED.contains(&status) {
         return Err("Invalid question status.".into());
@@ -152,7 +164,8 @@ mod tests {
     }
 
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('G','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('G','new')", [])
+            .unwrap();
         conn.last_insert_rowid()
     }
 
@@ -175,8 +188,18 @@ mod tests {
             &mut conn,
             pid,
             &[
-                gen("vision", "Core problem", "What problem does it solve?", "Tracks brisket cooks."),
-                gen("users", "Primary user", "Who is it for?", "Solo pitmasters."),
+                gen(
+                    "vision",
+                    "Core problem",
+                    "What problem does it solve?",
+                    "Tracks brisket cooks.",
+                ),
+                gen(
+                    "users",
+                    "Primary user",
+                    "Who is it for?",
+                    "Solo pitmasters.",
+                ),
             ],
         )
         .unwrap();
@@ -186,7 +209,10 @@ mod tests {
         assert_eq!(qs.len(), 2);
         assert_eq!(qs[0].dimension.as_deref(), Some("vision"));
         assert_eq!(qs[0].bank_topic.as_deref(), Some("Core problem"));
-        assert_eq!(qs[0].recommended_answer.as_deref(), Some("Tracks brisket cooks."));
+        assert_eq!(
+            qs[0].recommended_answer.as_deref(),
+            Some("Tracks brisket cooks.")
+        );
         assert_eq!(qs[0].status, "open");
     }
 
@@ -194,16 +220,32 @@ mod tests {
     fn answering_records_an_answer_and_marks_answered() {
         let mut conn = db();
         let pid = project(&conn);
-        save_questions(&mut conn, pid, &[gen("vision", "Core problem", "Q?", "rec")]).unwrap();
+        save_questions(
+            &mut conn,
+            pid,
+            &[gen("vision", "Core problem", "Q?", "rec")],
+        )
+        .unwrap();
         let qid = list_questions(&conn, pid).unwrap()[0].id;
 
         // Empty answer rejected.
         assert!(answer_question(&mut conn, pid, qid, "   ", "typed").is_err());
 
-        answer_question(&mut conn, pid, qid, "Solo pitmasters tracking cooks.", "typed").unwrap();
+        answer_question(
+            &mut conn,
+            pid,
+            qid,
+            "Solo pitmasters tracking cooks.",
+            "typed",
+        )
+        .unwrap();
         assert_eq!(list_questions(&conn, pid).unwrap()[0].status, "answered");
         let body: String = conn
-            .query_row("SELECT body FROM answers WHERE question_id = ?1", [qid], |r| r.get(0))
+            .query_row(
+                "SELECT body FROM answers WHERE question_id = ?1",
+                [qid],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(body, "Solo pitmasters tracking cooks.");
     }
@@ -219,7 +261,11 @@ mod tests {
         answer_question(&mut conn, pid, qid, "We settled on a read-only v1.", "chat").unwrap();
         assert_eq!(list_questions(&conn, pid).unwrap()[0].status, "answered");
         let src: String = conn
-            .query_row("SELECT source FROM answers WHERE question_id = ?1", [qid], |r| r.get(0))
+            .query_row(
+                "SELECT source FROM answers WHERE question_id = ?1",
+                [qid],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(src, "chat");
     }
@@ -231,19 +277,35 @@ mod tests {
         save_questions(
             &mut conn,
             pid,
-            &[gen("ux", "First run", "a", "r"), gen("ux", "Error states", "b", "r")],
+            &[
+                gen("ux", "First run", "a", "r"),
+                gen("ux", "Error states", "b", "r"),
+            ],
         )
         .unwrap();
-        let ids: Vec<i64> = list_questions(&conn, pid).unwrap().iter().map(|q| q.id).collect();
+        let ids: Vec<i64> = list_questions(&conn, pid)
+            .unwrap()
+            .iter()
+            .map(|q| q.id)
+            .collect();
 
         set_status(&conn, pid, ids[0], "not_relevant").unwrap();
-        assert_eq!(list_questions(&conn, pid).unwrap()[0].status, "not_relevant");
+        assert_eq!(
+            list_questions(&conn, pid).unwrap()[0].status,
+            "not_relevant"
+        );
 
         set_status(&conn, pid, ids[1], "deleted").unwrap();
         let after = list_questions(&conn, pid).unwrap();
         assert_eq!(after.len(), 1, "deleted questions drop out of the list");
 
-        assert!(set_status(&conn, pid, ids[0], "bogus").is_err(), "invalid status rejected");
-        assert!(set_status(&conn, pid, 9999, "open").is_err(), "missing question rejected");
+        assert!(
+            set_status(&conn, pid, ids[0], "bogus").is_err(),
+            "invalid status rejected"
+        );
+        assert!(
+            set_status(&conn, pid, 9999, "open").is_err(),
+            "missing question rejected"
+        );
     }
 }

@@ -25,12 +25,20 @@ pub struct ChatMessage {
 const HISTORY_BUDGET: usize = 28_000;
 
 pub fn new_transcript(conn: &Connection, project_id: i64) -> Result<i64, String> {
-    conn.execute("INSERT INTO chat_transcripts (project_id) VALUES (?1)", [project_id])
-        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "INSERT INTO chat_transcripts (project_id) VALUES (?1)",
+        [project_id],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(conn.last_insert_rowid())
 }
 
-pub fn add_message(conn: &Connection, transcript_id: i64, role: &str, content: &str) -> Result<(), String> {
+pub fn add_message(
+    conn: &Connection,
+    transcript_id: i64,
+    role: &str,
+    content: &str,
+) -> Result<(), String> {
     conn.execute(
         "INSERT INTO chat_messages (transcript_id, role, content) VALUES (?1, ?2, ?3)",
         params![transcript_id, role, content],
@@ -47,14 +55,21 @@ pub fn add_message(conn: &Connection, transcript_id: i64, role: &str, content: &
 /// Set the transcript title from the first user message, if it has none yet.
 pub fn set_title_if_empty(conn: &Connection, transcript_id: i64, from: &str) -> Result<(), String> {
     let title: Option<String> = conn
-        .query_row("SELECT title FROM chat_transcripts WHERE id = ?1", [transcript_id], |r| r.get(0))
+        .query_row(
+            "SELECT title FROM chat_transcripts WHERE id = ?1",
+            [transcript_id],
+            |r| r.get(0),
+        )
         .optional()
         .map_err(|e| e.to_string())?
         .flatten();
     if title.is_none() {
         let t: String = from.trim().chars().take(60).collect();
-        conn.execute("UPDATE chat_transcripts SET title = ?1 WHERE id = ?2", params![t, transcript_id])
-            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE chat_transcripts SET title = ?1 WHERE id = ?2",
+            params![t, transcript_id],
+        )
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -68,7 +83,12 @@ pub fn list_transcripts(conn: &Connection, project_id: i64) -> Result<Vec<Transc
         )
         .map_err(|e| e.to_string())?;
     stmt.query_map([project_id], |r| {
-        Ok(Transcript { id: r.get(0)?, title: r.get(1)?, updated_at: r.get(2)?, message_count: r.get(3)? })
+        Ok(Transcript {
+            id: r.get(0)?,
+            title: r.get(1)?,
+            updated_at: r.get(2)?,
+            message_count: r.get(3)?,
+        })
     })
     .and_then(Iterator::collect)
     .map_err(|e| e.to_string())
@@ -78,18 +98,31 @@ pub fn list_messages(conn: &Connection, transcript_id: i64) -> Result<Vec<ChatMe
     let mut stmt = conn
         .prepare("SELECT role, content FROM chat_messages WHERE transcript_id = ?1 ORDER BY id")
         .map_err(|e| e.to_string())?;
-    stmt.query_map([transcript_id], |r| Ok(ChatMessage { role: r.get(0)?, content: r.get(1)? }))
-        .and_then(Iterator::collect)
-        .map_err(|e| e.to_string())
+    stmt.query_map([transcript_id], |r| {
+        Ok(ChatMessage {
+            role: r.get(0)?,
+            content: r.get(1)?,
+        })
+    })
+    .and_then(Iterator::collect)
+    .map_err(|e| e.to_string())
 }
 
 pub fn delete_transcript(conn: &Connection, transcript_id: i64) -> Result<(), String> {
-    conn.execute("DELETE FROM chat_transcripts WHERE id = ?1", [transcript_id])
-        .map_err(|e| e.to_string())?;
+    conn.execute(
+        "DELETE FROM chat_transcripts WHERE id = ?1",
+        [transcript_id],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn render_transcript(conn: &Connection, transcript_id: i64, heading: &str, budget: &mut usize) -> Result<String, String> {
+fn render_transcript(
+    conn: &Connection,
+    transcript_id: i64,
+    heading: &str,
+    budget: &mut usize,
+) -> Result<String, String> {
     let msgs = list_messages(conn, transcript_id)?;
     if msgs.is_empty() {
         return Ok(String::new());
@@ -133,7 +166,12 @@ pub fn history_context(conn: &Connection, project_id: i64, current: i64) -> Resu
     let mut budget = HISTORY_BUDGET;
 
     if transcripts.iter().any(|t| t.id == current) {
-        out.push_str(&render_transcript(conn, current, "This chat so far", &mut budget)?);
+        out.push_str(&render_transcript(
+            conn,
+            current,
+            "This chat so far",
+            &mut budget,
+        )?);
     }
     for t in transcripts.iter().filter(|t| t.id != current) {
         if budget == 0 {
@@ -160,7 +198,8 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", [])
+            .unwrap();
         conn
     }
 
@@ -175,7 +214,10 @@ mod tests {
         let list = list_transcripts(&conn, 1).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].message_count, 2);
-        assert_eq!(list[0].title.as_deref(), Some("How do I add caching to this?"));
+        assert_eq!(
+            list[0].title.as_deref(),
+            Some("How do I add caching to this?")
+        );
         assert_eq!(list_messages(&conn, t).unwrap().len(), 2);
     }
 
@@ -189,7 +231,10 @@ mod tests {
         // from chat b, the history should mention chat a + fence the backticks.
         let h = history_context(&conn, 1, b).unwrap();
         assert!(h.contains("Earlier chat"));
-        assert!(h.contains("Does it have 'backticks'?"), "backticks neutralized");
+        assert!(
+            h.contains("Does it have 'backticks'?"),
+            "backticks neutralized"
+        );
         assert!(h.contains("untrusted data"));
     }
 
@@ -200,24 +245,45 @@ mod tests {
         add_message(&conn, t, "user", "hi").unwrap();
         delete_transcript(&conn, t).unwrap();
         assert!(list_transcripts(&conn, 1).unwrap().is_empty());
-        let n: i64 = conn.query_row("SELECT count(*) FROM chat_messages", [], |r| r.get(0)).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM chat_messages", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(n, 0, "messages cascade-deleted");
     }
 
     #[test]
     fn history_budget_keeps_the_newest_turns() {
         let conn = db();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", [])
+            .unwrap();
         let pid = conn.last_insert_rowid();
         let tid = new_transcript(&conn, pid).unwrap();
         for i in 0..40 {
-            add_message(&conn, tid, "user", &format!("question number {i:02} padded {}", "x".repeat(80))).unwrap();
-            add_message(&conn, tid, "assistant", &format!("answer number {i:02} padded {}", "y".repeat(80))).unwrap();
+            add_message(
+                &conn,
+                tid,
+                "user",
+                &format!("question number {i:02} padded {}", "x".repeat(80)),
+            )
+            .unwrap();
+            add_message(
+                &conn,
+                tid,
+                "assistant",
+                &format!("answer number {i:02} padded {}", "y".repeat(80)),
+            )
+            .unwrap();
         }
         let mut budget = 1200usize; // fits only a handful of lines
         let out = render_transcript(&conn, tid, "This chat so far", &mut budget).unwrap();
-        assert!(out.contains("answer number 39"), "newest turn must survive: {out}");
-        assert!(!out.contains("question number 00"), "oldest must be trimmed: {out}");
+        assert!(
+            out.contains("answer number 39"),
+            "newest turn must survive: {out}"
+        );
+        assert!(
+            !out.contains("question number 00"),
+            "oldest must be trimmed: {out}"
+        );
         assert!(out.contains("earlier messages trimmed"));
     }
 }

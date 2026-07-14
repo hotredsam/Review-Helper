@@ -65,7 +65,10 @@ mod tests {
     fn re_register_cancels_the_previous_run() {
         let first = register("test:dup");
         let second = register("test:dup");
-        assert!(first.is_cancelled(), "old run must be cancelled by the new one");
+        assert!(
+            first.is_cancelled(),
+            "old run must be cancelled by the new one"
+        );
         assert!(!second.is_cancelled());
         assert!(stop("test:dup"));
         assert!(second.is_cancelled());

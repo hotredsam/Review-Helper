@@ -15,11 +15,7 @@ pub(crate) fn flexible_string<'de, D: Deserializer<'de>>(d: D) -> Result<String,
 fn value_to_string(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Array(a) => a
-            .iter()
-            .map(value_to_string)
-            .collect::<Vec<_>>()
-            .join("\n"),
+        serde_json::Value::Array(a) => a.iter().map(value_to_string).collect::<Vec<_>>().join("\n"),
         serde_json::Value::Null => String::new(),
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.to_string(),

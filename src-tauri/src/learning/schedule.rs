@@ -29,7 +29,12 @@ fn rating_from(n: i64) -> Rating {
 /// Advance one flashcard by a grade and persist its new FSRS state. Pure DB +
 /// arithmetic (no model call), so it runs under the normal command lock.
 pub fn grade(conn: &Connection, flashcard_id: i64, rating_num: i64) -> Result<Graded, String> {
-    let (subject_id, skill, json, due_existing): (i64, Option<String>, Option<String>, Option<String>) = conn
+    let (subject_id, skill, json, due_existing): (
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = conn
         .query_row(
             "SELECT subject_id, skill, fsrs_json, due FROM learning_flashcards WHERE id = ?1",
             [flashcard_id],
@@ -76,7 +81,12 @@ pub fn grade(conn: &Connection, flashcard_id: i64, rating_num: i64) -> Result<Gr
     )
     .map_err(|e| e.to_string())?;
 
-    Ok(Graded { subject_id, skill: skill.unwrap_or_default(), due, correct: rating_num >= 3 })
+    Ok(Graded {
+        subject_id,
+        skill: skill.unwrap_or_default(),
+        due,
+        correct: rating_num >= 3,
+    })
 }
 
 #[cfg(test)]
@@ -87,7 +97,11 @@ mod tests {
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO learning_subjects (title, source_kind) VALUES ('M','describe')", []).unwrap();
+        conn.execute(
+            "INSERT INTO learning_subjects (title, source_kind) VALUES ('M','describe')",
+            [],
+        )
+        .unwrap();
         conn.execute("INSERT INTO learning_modules (subject_id, idx, kind, title, skill) VALUES (1,0,'flashcards','F','vocab')", []).unwrap();
         conn.execute(
             "INSERT INTO learning_flashcards (module_id, subject_id, skill, front, back) VALUES (1,1,'vocab','hola','hello')",
@@ -108,7 +122,11 @@ mod tests {
 
         // State persisted: a second grade resumes from the stored card.
         let (json, reps): (Option<String>, i64) = conn
-            .query_row("SELECT fsrs_json, reps FROM learning_flashcards WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT fsrs_json, reps FROM learning_flashcards WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert!(json.is_some(), "FSRS state is saved");
         assert_eq!(reps, 1);
@@ -120,16 +138,31 @@ mod tests {
     #[test]
     fn re_grading_a_card_that_is_not_due_leaves_fsrs_state_alone() {
         let conn = db();
-        let id: i64 = conn.query_row("SELECT id FROM learning_flashcards LIMIT 1", [], |r| r.get(0)).unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM learning_flashcards LIMIT 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
         let first = grade(&conn, id, 4).unwrap(); // Easy → due lands in the future
         let (json_before, reps_before): (String, i64) = conn
-            .query_row("SELECT fsrs_json, reps FROM learning_flashcards WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT fsrs_json, reps FROM learning_flashcards WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
 
         let second = grade(&conn, id, 1).unwrap(); // immediate re-grade: not queued
-        assert_eq!(second.due, first.due, "due must not move for a non-due re-grade");
+        assert_eq!(
+            second.due, first.due,
+            "due must not move for a non-due re-grade"
+        );
         let (json_after, reps_after): (String, i64) = conn
-            .query_row("SELECT fsrs_json, reps FROM learning_flashcards WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT fsrs_json, reps FROM learning_flashcards WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!(json_before, json_after, "stability state must be untouched");
         assert_eq!(reps_before, reps_after);

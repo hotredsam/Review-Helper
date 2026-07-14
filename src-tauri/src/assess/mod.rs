@@ -101,7 +101,8 @@ pub fn run_scan(repo_dir: &str) -> Result<String, String> {
 /// Parse + lightly validate the model's assessment JSON.
 pub fn parse_assessment(raw: &str) -> Result<Value, String> {
     let json = extract_json(raw).ok_or("No JSON object found in the assessment output.")?;
-    let v: Value = serde_json::from_str(json).map_err(|e| format!("Assessment JSON invalid: {e}"))?;
+    let v: Value =
+        serde_json::from_str(json).map_err(|e| format!("Assessment JSON invalid: {e}"))?;
     let ok = v.get("dimensions").map(Value::is_object).unwrap_or(false)
         && v.get("production").map(Value::is_object).unwrap_or(false)
         && v.get("top_fixes").map(Value::is_array).unwrap_or(false)
@@ -146,7 +147,11 @@ pub fn save_assessment(conn: &Connection, project_id: i64, a: &Value) -> Result<
         .map_err(|e| e.to_string())?
         .flatten();
 
-    let dimensions = a.get("dimensions").cloned().unwrap_or(Value::Null).to_string();
+    let dimensions = a
+        .get("dimensions")
+        .cloned()
+        .unwrap_or(Value::Null)
+        .to_string();
     let production = serde_json::json!({
         "scores": a.get("production").cloned().unwrap_or(Value::Null),
         "overall": overall_score(a, "production_overall", "production"),
@@ -183,7 +188,10 @@ pub struct AssessmentView {
 }
 
 /// The latest assessment for a project, or None.
-pub fn get_assessment(conn: &Connection, project_id: i64) -> Result<Option<AssessmentView>, String> {
+pub fn get_assessment(
+    conn: &Connection,
+    project_id: i64,
+) -> Result<Option<AssessmentView>, String> {
     let row = conn
         .query_row(
             "SELECT overall, dimension_scores, production_readiness, top_fixes, hygiene, created_at \
@@ -206,7 +214,10 @@ pub fn get_assessment(conn: &Connection, project_id: i64) -> Result<Option<Asses
         Some(r) => r,
         None => return Ok(None),
     };
-    let p = |s: Option<String>| s.and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null);
+    let p = |s: Option<String>| {
+        s.and_then(|x| serde_json::from_str(&x).ok())
+            .unwrap_or(Value::Null)
+    };
     Ok(Some(AssessmentView {
         overall,
         dimensions: p(dims),
@@ -254,7 +265,8 @@ mod tests {
     #[test]
     fn parses_and_persists_an_assessment_clamping_overall() {
         let conn = db();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('D','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('D','new')", [])
+            .unwrap();
         let pid = conn.last_insert_rowid();
 
         let a = parse_assessment(SAMPLE).unwrap();

@@ -258,7 +258,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.kind, "imported");
-        assert_eq!(p.github_repo_url.as_deref(), Some("https://github.com/o/Repo.git"));
+        assert_eq!(
+            p.github_repo_url.as_deref(),
+            Some("https://github.com/o/Repo.git")
+        );
         assert_eq!(p.default_branch.as_deref(), Some("develop"));
 
         // default branch falls back to main

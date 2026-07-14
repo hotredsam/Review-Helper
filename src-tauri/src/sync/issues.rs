@@ -34,9 +34,25 @@ pub struct PhasePlan {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IssueAction {
-    Create { marker: String, title: String, body: String, state: String, labels: Vec<String> },
-    Update { number: u64, marker: String, title: String, body: String, state: String, labels: Vec<String> },
-    Close { number: u64, title: String },
+    Create {
+        marker: String,
+        title: String,
+        body: String,
+        state: String,
+        labels: Vec<String>,
+    },
+    Update {
+        number: u64,
+        marker: String,
+        title: String,
+        body: String,
+        state: String,
+        labels: Vec<String>,
+    },
+    Close {
+        number: u64,
+        title: String,
+    },
 }
 
 const MARKER_OPEN: &str = "<!-- rh-phase:";
@@ -60,7 +76,11 @@ fn status_state_label(status: &str) -> (&'static str, &'static str) {
 
 /// Keep the issue's non-status labels (user-added) and set the one status label.
 fn merge_labels(existing: &[String], status_label: &str) -> Vec<String> {
-    let mut v: Vec<String> = existing.iter().filter(|l| !l.starts_with("status:")).cloned().collect();
+    let mut v: Vec<String> = existing
+        .iter()
+        .filter(|l| !l.starts_with("status:"))
+        .cloned()
+        .collect();
     v.push(status_label.to_string());
     v
 }
@@ -94,10 +114,15 @@ pub fn reconcile(existing: &[IssueRef], phases: &[PhasePlan]) -> Vec<IssueAction
         let body = build_body(p);
         let matched = p
             .issue_number
-            .and_then(|n| existing.iter().find(|i| i.number == n && !consumed.contains(&i.number)))
+            .and_then(|n| {
+                existing
+                    .iter()
+                    .find(|i| i.number == n && !consumed.contains(&i.number))
+            })
             .or_else(|| {
                 existing.iter().find(|i| {
-                    !consumed.contains(&i.number) && extract_marker(&i.body).as_deref() == Some(p.marker.as_str())
+                    !consumed.contains(&i.number)
+                        && extract_marker(&i.body).as_deref() == Some(p.marker.as_str())
                 })
             });
         match matched {
@@ -127,7 +152,10 @@ pub fn reconcile(existing: &[IssueRef], phases: &[PhasePlan]) -> Vec<IssueAction
             continue;
         }
         if extract_marker(&i.body).is_some() && i.state != "closed" {
-            actions.push(IssueAction::Close { number: i.number, title: i.title.clone() });
+            actions.push(IssueAction::Close {
+                number: i.number,
+                title: i.title.clone(),
+            });
         }
     }
     actions
@@ -148,7 +176,13 @@ mod tests {
         }
     }
     fn issue(number: u64, title: &str, body: &str, state: &str, labels: &[&str]) -> IssueRef {
-        IssueRef { number, title: title.into(), body: body.into(), state: state.into(), labels: labels.iter().map(|s| s.to_string()).collect() }
+        IssueRef {
+            number,
+            title: title.into(),
+            body: body.into(),
+            state: state.into(),
+            labels: labels.iter().map(|s| s.to_string()).collect(),
+        }
     }
 
     #[test]
@@ -161,8 +195,17 @@ mod tests {
     #[test]
     fn idempotent_update_by_recorded_number_survives_rename() {
         // Phase renamed; marker changed; but the recorded number still matches.
-        let existing = vec![issue(7, "Old name", "body\n<!-- rh-phase: phase-old -->", "open", &[])];
-        let a = reconcile(&existing, &[phase("phase-new-name", "New name", "done", Some(7))]);
+        let existing = vec![issue(
+            7,
+            "Old name",
+            "body\n<!-- rh-phase: phase-old -->",
+            "open",
+            &[],
+        )];
+        let a = reconcile(
+            &existing,
+            &[phase("phase-new-name", "New name", "done", Some(7))],
+        );
         assert_eq!(a.len(), 1);
         match &a[0] {
             IssueAction::Update { number, state, .. } => {
@@ -175,13 +218,32 @@ mod tests {
 
     #[test]
     fn update_merges_user_labels_keeps_only_one_status() {
-        let existing = vec![issue(5, "Setup", "x\n<!-- rh-phase: phase-setup -->", "open", &["priority:high", "status:todo"])];
-        let a = reconcile(&existing, &[phase("phase-setup", "Setup", "in_progress", Some(5))]);
+        let existing = vec![issue(
+            5,
+            "Setup",
+            "x\n<!-- rh-phase: phase-setup -->",
+            "open",
+            &["priority:high", "status:todo"],
+        )];
+        let a = reconcile(
+            &existing,
+            &[phase("phase-setup", "Setup", "in_progress", Some(5))],
+        );
         match &a[0] {
             IssueAction::Update { labels, .. } => {
-                assert!(labels.contains(&"priority:high".to_string()), "user label kept");
-                assert!(labels.contains(&"status:in-progress".to_string()), "new status set");
-                assert_eq!(labels.iter().filter(|l| l.starts_with("status:")).count(), 1, "exactly one status label");
+                assert!(
+                    labels.contains(&"priority:high".to_string()),
+                    "user label kept"
+                );
+                assert!(
+                    labels.contains(&"status:in-progress".to_string()),
+                    "new status set"
+                );
+                assert_eq!(
+                    labels.iter().filter(|l| l.starts_with("status:")).count(),
+                    1,
+                    "exactly one status label"
+                );
             }
             _ => panic!("expected Update"),
         }
@@ -190,21 +252,50 @@ mod tests {
     #[test]
     fn never_adopts_foreign_issues_by_title() {
         // A foreign issue with the same title but no marker + not recorded -> untouched.
-        let existing = vec![issue(3, "Build the API", "someone else's issue", "open", &[])];
-        let a = reconcile(&existing, &[phase("phase-build-the-api", "Build the API", "not_started", None)]);
+        let existing = vec![issue(
+            3,
+            "Build the API",
+            "someone else's issue",
+            "open",
+            &[],
+        )];
+        let a = reconcile(
+            &existing,
+            &[phase(
+                "phase-build-the-api",
+                "Build the API",
+                "not_started",
+                None,
+            )],
+        );
         assert_eq!(a.len(), 1);
-        assert!(matches!(&a[0], IssueAction::Create { .. }), "creates ours; leaves the foreign one alone");
-        assert!(!a.iter().any(|x| matches!(x, IssueAction::Close { number: 3, .. })));
+        assert!(
+            matches!(&a[0], IssueAction::Create { .. }),
+            "creates ours; leaves the foreign one alone"
+        );
+        assert!(!a
+            .iter()
+            .any(|x| matches!(x, IssueAction::Close { number: 3, .. })));
     }
 
     #[test]
     fn closes_owned_orphans_only() {
         let existing = vec![
-            issue(10, "Old phase", "x\n<!-- rh-phase: phase-old -->", "open", &[]),
+            issue(
+                10,
+                "Old phase",
+                "x\n<!-- rh-phase: phase-old -->",
+                "open",
+                &[],
+            ),
             issue(11, "Someone's bug", "no marker", "open", &[]),
         ];
         let a = reconcile(&existing, &[phase("phase-new", "New", "not_started", None)]);
-        assert!(a.iter().any(|x| matches!(x, IssueAction::Close { number: 10, .. })));
-        assert!(!a.iter().any(|x| matches!(x, IssueAction::Close { number: 11, .. })));
+        assert!(a
+            .iter()
+            .any(|x| matches!(x, IssueAction::Close { number: 10, .. })));
+        assert!(!a
+            .iter()
+            .any(|x| matches!(x, IssueAction::Close { number: 11, .. })));
     }
 }

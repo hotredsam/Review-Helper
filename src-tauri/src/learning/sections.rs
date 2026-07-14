@@ -48,7 +48,13 @@ fn blocks(text: &str) -> Vec<String> {
 fn first_heading(block: &str) -> Option<String> {
     let line = block.lines().next()?.trim();
     if is_heading(line) {
-        Some(line.trim_start_matches('#').trim().chars().take(120).collect())
+        Some(
+            line.trim_start_matches('#')
+                .trim()
+                .chars()
+                .take(120)
+                .collect(),
+        )
     } else {
         None
     }
@@ -62,14 +68,20 @@ pub fn split_sections(text: &str, target: usize) -> Vec<Section> {
         return vec![];
     }
     if text.len() <= target {
-        return vec![Section { title: first_heading(text), body: text.to_string() }];
+        return vec![Section {
+            title: first_heading(text),
+            body: text.to_string(),
+        }];
     }
     let mut sections: Vec<Section> = Vec::new();
     let mut cur = String::new();
     let mut cur_title: Option<String> = None;
     for block in blocks(text) {
         if cur.len() + block.len() > target && !cur.trim().is_empty() {
-            sections.push(Section { title: cur_title.take(), body: std::mem::take(&mut cur) });
+            sections.push(Section {
+                title: cur_title.take(),
+                body: std::mem::take(&mut cur),
+            });
         }
         if cur.is_empty() {
             cur_title = first_heading(&block);
@@ -82,7 +94,10 @@ pub fn split_sections(text: &str, target: usize) -> Vec<Section> {
                 while !rest.is_char_boundary(cut) {
                     cut -= 1;
                 }
-                sections.push(Section { title: cur_title.take(), body: format!("{cur}{}", &rest[..cut]) });
+                sections.push(Section {
+                    title: cur_title.take(),
+                    body: format!("{cur}{}", &rest[..cut]),
+                });
                 cur.clear();
                 rest = &rest[cut..];
             }
@@ -93,7 +108,10 @@ pub fn split_sections(text: &str, target: usize) -> Vec<Section> {
         }
     }
     if !cur.trim().is_empty() {
-        sections.push(Section { title: cur_title, body: cur });
+        sections.push(Section {
+            title: cur_title,
+            body: cur,
+        });
     }
     sections
 }
@@ -113,13 +131,20 @@ mod tests {
     fn large_text_splits_on_headings_and_covers_everything() {
         let mut doc = String::new();
         for i in 0..12 {
-            doc.push_str(&format!("# Chapter {i}\n\n{}\n\n", format!("para {i} ").repeat(400)));
+            doc.push_str(&format!(
+                "# Chapter {i}\n\n{}\n\n",
+                format!("para {i} ").repeat(400)
+            ));
         }
         let sections = split_sections(&doc, 10_000);
         assert!(sections.len() > 1, "must split: {} chars", doc.len());
         let total: usize = sections.iter().map(|s| s.body.len()).sum();
         // Nothing silently dropped (joins differ only by whitespace).
-        assert!(total as f64 > doc.len() as f64 * 0.95, "{total} vs {}", doc.len());
+        assert!(
+            total as f64 > doc.len() as f64 * 0.95,
+            "{total} vs {}",
+            doc.len()
+        );
         assert!(sections.iter().all(|s| s.body.len() <= 12_000));
         assert_eq!(sections[0].title.as_deref(), Some("Chapter 0"));
     }

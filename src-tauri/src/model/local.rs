@@ -25,7 +25,11 @@ mod tests {
     fn stub_emits_one_terminal_notice() {
         let provider = LocalStubProvider;
         let mut events = Vec::new();
-        provider.run(&ModelRequest::planning("hi"), &CancelToken::new(), &mut |e| events.push(e));
+        provider.run(
+            &ModelRequest::planning("hi"),
+            &CancelToken::new(),
+            &mut |e| events.push(e),
+        );
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0], ModelEvent::Unavailable { .. }));
         assert!(events[0].is_terminal());

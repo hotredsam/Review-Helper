@@ -24,7 +24,10 @@ const MAX_EXPLANATION_BYTES: usize = 10_000;
 pub struct CardGate(pub Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
 fn has_content(c: &Card) -> bool {
-    c.what_md.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false)
+    c.what_md
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -135,7 +138,9 @@ pub fn card_capture(
         return Err("A card needs a term.".into());
     }
     if term.chars().count() > MAX_TERM_CHARS {
-        return Err(format!("Term is too long (max {MAX_TERM_CHARS} characters)."));
+        return Err(format!(
+            "Term is too long (max {MAX_TERM_CHARS} characters)."
+        ));
     }
     if explanation.len() > MAX_EXPLANATION_BYTES {
         return Err("Explanation is too long (max 10000 characters).".into());
@@ -144,7 +149,12 @@ pub fn card_capture(
     if let Some(pid) = project_id {
         let _ = super::study::record_project_card(&conn, pid, &term);
     }
-    super::capture(&conn, &term, &explanation, domain.as_deref().unwrap_or("other"))
+    super::capture(
+        &conn,
+        &term,
+        &explanation,
+        domain.as_deref().unwrap_or("other"),
+    )
 }
 
 /// Terms of cards that belong to this project (for the "This project" filter).
@@ -170,7 +180,10 @@ pub async fn card_clean_term(db: State<'_, Db>, term: String) -> Result<String, 
 
 /// 5–10 starter questions for a card; cached after the first generation.
 #[tauri::command]
-pub async fn card_premade_questions(db: State<'_, Db>, term: String) -> Result<Vec<String>, String> {
+pub async fn card_premade_questions(
+    db: State<'_, Db>,
+    term: String,
+) -> Result<Vec<String>, String> {
     let term = term.trim().to_string();
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
@@ -183,7 +196,11 @@ pub async fn card_premade_questions(db: State<'_, Db>, term: String) -> Result<V
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         provider_for(&load_model_config(&conn))
     };
-    let qs = super::study::generate_questions(provider.as_ref(), &term, &crate::model::CancelToken::new())?; // model call, no lock held
+    let qs = super::study::generate_questions(
+        provider.as_ref(),
+        &term,
+        &crate::model::CancelToken::new(),
+    )?; // model call, no lock held
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     super::study::save_questions(&conn, &term, &qs)?;
     Ok(qs)
@@ -219,7 +236,13 @@ pub async fn card_chat_send(
     let (what, why, history) = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         // Asking about a card = the prior explanation didn't fully land.
-        crate::profile::record(&conn, "explain_reask", None, Some(project_id), &serde_json::json!({}));
+        crate::profile::record(
+            &conn,
+            "explain_reask",
+            None,
+            Some(project_id),
+            &serde_json::json!({}),
+        );
         let card = get_card(&conn, &term)?;
         let (what, why) = card
             .map(|c| (c.what_md.unwrap_or_default(), c.why_md.unwrap_or_default()))
@@ -234,7 +257,15 @@ pub async fn card_chat_send(
     };
     let run_key = format!("cardchat:{project_id}:{}", term.to_lowercase());
     let token = crate::model::registry::register(&run_key);
-    let reply = super::study::chat_reply(provider.as_ref(), &term, &what, &why, &history, &message, &token);
+    let reply = super::study::chat_reply(
+        provider.as_ref(),
+        &term,
+        &what,
+        &why,
+        &history,
+        &message,
+        &token,
+    );
     crate::model::registry::finish(&run_key);
     let reply = reply?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;

@@ -32,7 +32,11 @@ fn slug(s: &str) -> String {
         }
     }
     let t = out.trim_matches('-');
-    if t.is_empty() { "phase".into() } else { t.chars().take(40).collect() }
+    if t.is_empty() {
+        "phase".into()
+    } else {
+        t.chars().take(40).collect()
+    }
 }
 
 fn marker(status: &str) -> &'static str {
@@ -51,7 +55,11 @@ fn phase_filename(i: usize, title: &str) -> String {
 /// plan yet (nothing to sync).
 pub fn package(conn: &Connection, project_id: i64) -> Result<Vec<PackageFile>, String> {
     let project_name: String = conn
-        .query_row("SELECT name FROM projects WHERE id = ?1", [project_id], |r| r.get(0))
+        .query_row(
+            "SELECT name FROM projects WHERE id = ?1",
+            [project_id],
+            |r| r.get(0),
+        )
         .map_err(|e| e.to_string())?;
     let plan = match get_plan(conn, project_id)? {
         Some(p) => p,
@@ -88,8 +96,15 @@ fn render_plan_md(project_name: &str, plan: &PlanView) -> String {
         .unwrap_or_else(|| "All phases complete.".into());
 
     let mut s = format!("# Plan — {project_name}\n\n");
-    s.push_str(&format!("> {resume} Plan version {}. Managed by Review Helper.\n\n", plan.version));
-    if let Some(cs) = plan.current_state.as_deref().filter(|c| !c.trim().is_empty()) {
+    s.push_str(&format!(
+        "> {resume} Plan version {}. Managed by Review Helper.\n\n",
+        plan.version
+    ));
+    if let Some(cs) = plan
+        .current_state
+        .as_deref()
+        .filter(|c| !c.trim().is_empty())
+    {
         s.push_str(&format!("## Current state\n\n{}\n\n", cs.trim()));
     }
     if let Some(body) = plan.body_md.as_deref().filter(|b| !b.trim().is_empty()) {
@@ -97,7 +112,13 @@ fn render_plan_md(project_name: &str, plan: &PlanView) -> String {
     }
     s.push_str("## Phases\n\n| # | Phase | Status |\n|---|-------|--------|\n");
     for (i, ph) in plan.phases.iter().enumerate() {
-        s.push_str(&format!("| {} | {} | {} {} |\n", i + 1, ph.title, marker(&ph.status), ph.status));
+        s.push_str(&format!(
+            "| {} | {} | {} {} |\n",
+            i + 1,
+            ph.title,
+            marker(&ph.status),
+            ph.status
+        ));
     }
     if !plan.decisions.is_empty() {
         s.push_str("\n## Decisions\n\n");
@@ -109,11 +130,16 @@ fn render_plan_md(project_name: &str, plan: &PlanView) -> String {
             s.push('\n');
         }
     }
-    let stack: Vec<&crate::plan::store::StackView> = plan.stack.iter().filter(|s| s.choice.is_some()).collect();
+    let stack: Vec<&crate::plan::store::StackView> =
+        plan.stack.iter().filter(|s| s.choice.is_some()).collect();
     if !stack.is_empty() {
         s.push_str("\n## Stack\n\n");
         for st in stack {
-            s.push_str(&format!("- {}: {}\n", st.pane, st.choice.as_deref().unwrap_or("")));
+            s.push_str(&format!(
+                "- {}: {}\n",
+                st.pane,
+                st.choice.as_deref().unwrap_or("")
+            ));
         }
     }
     s
@@ -150,7 +176,9 @@ pub fn parse_owner_repo(url: &str) -> Option<(String, String)> {
 
 fn owner_repo(conn: &Connection, project_id: i64) -> Result<(String, String, String), String> {
     let project = crate::projects::get(conn, project_id)?.ok_or("Project not found.")?;
-    let url = project.github_repo_url.ok_or("Connect a GitHub repo first.")?;
+    let url = project
+        .github_repo_url
+        .ok_or("Connect a GitHub repo first.")?;
     let (owner, repo) = parse_owner_repo(&url).ok_or("Couldn't parse the repo from its URL.")?;
     let default_branch = project.default_branch.unwrap_or_else(|| "main".into());
     Ok((owner, repo, default_branch))
@@ -195,22 +223,36 @@ pub fn push_planning_branch(db: &crate::db::Db, project_id: i64) -> Result<usize
 }
 
 fn latest_version(conn: &Connection, project_id: i64) -> Result<Option<i64>, String> {
-    conn.query_row("SELECT MAX(version) FROM plans WHERE project_id = ?1", [project_id], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())
-        .map(Option::flatten)
+    conn.query_row(
+        "SELECT MAX(version) FROM plans WHERE project_id = ?1",
+        [project_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+    .map(Option::flatten)
 }
 
 /// The phases of the latest plan version as PhasePlans (for issue sync),
 /// including any recorded issue number so matching survives renames.
 fn phase_plans(conn: &Connection, project_id: i64) -> Result<Vec<PhasePlan>, String> {
-    let Some(version) = latest_version(conn, project_id)? else { return Ok(vec![]) };
-    let rows: Vec<(i64, String, String, Option<String>, String, Option<i64>)> = {
+    let Some(version) = latest_version(conn, project_id)? else {
+        return Ok(vec![]);
+    };
+    type PhaseRow = (i64, String, String, Option<String>, String, Option<i64>);
+    let rows: Vec<PhaseRow> = {
         let mut stmt = conn
             .prepare("SELECT id, marker, title, goal, status, github_issue_number FROM phases WHERE project_id = ?1 AND plan_version = ?2 ORDER BY idx")
             .map_err(|e| e.to_string())?;
         stmt.query_map(params![project_id, version], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
         })
         .and_then(Iterator::collect)
         .map_err(|e| e.to_string())?
@@ -224,7 +266,14 @@ fn phase_plans(conn: &Connection, project_id: i64) -> Result<Vec<PhasePlan>, Str
             .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))
             .and_then(Iterator::collect)
             .map_err(|e| e.to_string())?;
-        out.push(PhasePlan { marker, title, goal, status, tasks, issue_number: issue.map(|n| n as u64) });
+        out.push(PhasePlan {
+            marker,
+            title,
+            goal,
+            status,
+            tasks,
+            issue_number: issue.map(|n| n as u64),
+        });
     }
     Ok(out)
 }
@@ -277,7 +326,10 @@ impl SyncPreviewStore {
     fn take(&self, preview_id: &str, project_id: i64) -> Result<StoredSyncPreview, String> {
         let mut records = self.0.lock().map_err(|e| e.to_string())?;
         let Some(record) = records.get(preview_id) else {
-            return Err("That sync preview is unknown or was already applied. Generate a new preview.".into());
+            return Err(
+                "That sync preview is unknown or was already applied. Generate a new preview."
+                    .into(),
+            );
         };
         if record.created.elapsed() > PREVIEW_TTL {
             records.remove(preview_id);
@@ -332,21 +384,19 @@ fn remote_preview(
 
     let keep: std::collections::HashSet<&str> =
         files.iter().map(|file| file.path.as_str()).collect();
-    let mut file_deletions: Vec<String> = crate::github::api::list_dir(
-        owner,
-        repo,
-        ".planning/phases",
-        default_branch,
-    )?
-    .into_iter()
-    .map(|(path, _)| path)
-    .filter(|path| !keep.contains(path.as_str()))
-    .collect();
+    let mut file_deletions: Vec<String> =
+        crate::github::api::list_dir(owner, repo, ".planning/phases", default_branch)?
+            .into_iter()
+            .map(|(path, _)| path)
+            .filter(|path| !keep.contains(path.as_str()))
+            .collect();
     if file_deletions
         .iter()
         .any(|path| !valid_planning_deletion(path))
     {
-        return Err("GitHub returned an unsafe planning-file deletion path; nothing was applied.".into());
+        return Err(
+            "GitHub returned an unsafe planning-file deletion path; nothing was applied.".into(),
+        );
     }
     file_deletions.sort();
     Ok((issue_actions, file_deletions))
@@ -436,7 +486,9 @@ pub fn preview_main_sync(
         remote_preview(&owner, &repo, &default_branch, &plans, &files)?;
     let head_after = crate::github::api::branch_head_sha(&owner, &repo, &default_branch)?;
     if branch_head != head_after {
-        return Err("The GitHub branch changed while the preview was being generated. Try again.".into());
+        return Err(
+            "The GitHub branch changed while the preview was being generated. Try again.".into(),
+        );
     }
 
     let view = SyncPreview {
@@ -494,12 +546,18 @@ pub fn apply_main_sync(
         || plans != preview.plans
         || files != preview.files
     {
-        return Err("The project or plan changed after this preview. Generate and confirm a new preview.".into());
+        return Err(
+            "The project or plan changed after this preview. Generate and confirm a new preview."
+                .into(),
+        );
     }
 
     let branch_head = crate::github::api::branch_head_sha(&owner, &repo, &default_branch)?;
     if branch_head != preview.branch_head {
-        return Err("The GitHub branch changed after this preview. Generate and confirm a new preview.".into());
+        return Err(
+            "The GitHub branch changed after this preview. Generate and confirm a new preview."
+                .into(),
+        );
     }
     let (current_actions, current_deletions) =
         remote_preview(&owner, &repo, &default_branch, &plans, &files)?;
@@ -508,7 +566,9 @@ pub fn apply_main_sync(
         || current_actions != preview.view.issue_actions
         || current_deletions != preview.view.file_deletions
     {
-        return Err("GitHub changed after this preview. Generate and confirm a new preview.".into());
+        return Err(
+            "GitHub changed after this preview. Generate and confirm a new preview.".into(),
+        );
     }
 
     let started_at_unix = unix_now();
@@ -542,11 +602,20 @@ pub fn apply_main_sync(
     for (index, action) in preview.view.issue_actions.iter().enumerate() {
         operation.next_issue_index = index;
         if let Err(error) = save_operation(db, &mut operation) {
-            failures.push(format!("journal before issue action {}: {error}", index + 1));
+            failures.push(format!(
+                "journal before issue action {}: {error}",
+                index + 1
+            ));
             break;
         }
         match action {
-            IssueAction::Create { marker, title, body, state, labels } => {
+            IssueAction::Create {
+                marker,
+                title,
+                body,
+                state,
+                labels,
+            } => {
                 let lab: Vec<&str> = labels.iter().map(String::as_str).collect();
                 match crate::github::api::create_issue(&owner, &repo, title, body, &lab) {
                     Ok(num) => {
@@ -561,14 +630,26 @@ pub fn apply_main_sync(
                     Err(e) => failures.push(format!("create '{title}': {e}")),
                 }
             }
-            IssueAction::Update { number, marker, title, body, state, labels } => {
+            IssueAction::Update {
+                number,
+                marker,
+                title,
+                body,
+                state,
+                labels,
+            } => {
                 if *number == 0 {
                     failures.push(format!("update '{title}': invalid issue number 0, skipped"));
                     continue;
                 }
                 let lab: Vec<&str> = labels.iter().map(String::as_str).collect();
-                match crate::github::api::update_issue(&owner, &repo, *number, title, body, state, &lab) {
-                    Ok(()) => { recorded.push((marker.clone(), *number)); issues_applied += 1; }
+                match crate::github::api::update_issue(
+                    &owner, &repo, *number, title, body, state, &lab,
+                ) {
+                    Ok(()) => {
+                        recorded.push((marker.clone(), *number));
+                        issues_applied += 1;
+                    }
                     Err(e) => failures.push(format!("update #{number}: {e}")),
                 }
             }
@@ -666,11 +747,16 @@ fn render_claude_md(project_name: &str, plan: &PlanView) -> String {
         "# CLAUDE.md — {project_name}\n\nStanding rules for building this project. Generated by Review Helper from the plan; re-read before each task.\n\n"
     );
     s.push_str("## How to work\n\n- Work one phase at a time, in order; see `.planning/PLAN.md` and the phase files.\n- Tick a task only when its \"Done when\" check passes. Keep commits atomic.\n- Small, single-responsibility files; handle the unhappy paths as you build.\n\n");
-    let stack: Vec<&crate::plan::store::StackView> = plan.stack.iter().filter(|s| s.choice.is_some()).collect();
+    let stack: Vec<&crate::plan::store::StackView> =
+        plan.stack.iter().filter(|s| s.choice.is_some()).collect();
     if !stack.is_empty() {
         s.push_str("## Stack\n\n");
         for st in stack {
-            s.push_str(&format!("- {}: {}\n", st.pane, st.choice.as_deref().unwrap_or("")));
+            s.push_str(&format!(
+                "- {}: {}\n",
+                st.pane,
+                st.choice.as_deref().unwrap_or("")
+            ));
         }
         s.push('\n');
     }
@@ -703,7 +789,11 @@ mod tests {
     #[test]
     fn package_reflects_plan_and_carries_status_markers() {
         let mut conn = db();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('Demo','new')", []).unwrap();
+        conn.execute(
+            "INSERT INTO projects (name, kind) VALUES ('Demo','new')",
+            [],
+        )
+        .unwrap();
         let pid = conn.last_insert_rowid();
         let plan = GeneratedPlan {
             current_state: "Early scaffold.".into(),
@@ -711,34 +801,89 @@ mod tests {
             confidence: "low".into(),
             notes: "".into(),
             phases: vec![
-                GenPhase { title: "Setup".into(), goal: "Runs".into(), tasks: vec![GenTask { title: "Init".into(), body: "".into(), verification: "it runs".into() }] },
-                GenPhase { title: "Build".into(), goal: "Core".into(), tasks: vec![GenTask { title: "Core".into(), body: "".into(), verification: "works".into() }] },
+                GenPhase {
+                    title: "Setup".into(),
+                    goal: "Runs".into(),
+                    tasks: vec![GenTask {
+                        title: "Init".into(),
+                        body: "".into(),
+                        verification: "it runs".into(),
+                    }],
+                },
+                GenPhase {
+                    title: "Build".into(),
+                    goal: "Core".into(),
+                    tasks: vec![GenTask {
+                        title: "Core".into(),
+                        body: "".into(),
+                        verification: "works".into(),
+                    }],
+                },
             ],
-            decisions: vec![GenDecision { topic: "DB".into(), choice: "SQLite".into(), rationale: "simple".into(), alternatives: "".into(), consequences: "".into() }],
-            stack: GenStack { frontend: Some("React".into()), backend: None, database: Some("SQLite".into()), deployment: None, pipes: None },
+            decisions: vec![GenDecision {
+                topic: "DB".into(),
+                choice: "SQLite".into(),
+                rationale: "simple".into(),
+                alternatives: "".into(),
+                consequences: "".into(),
+            }],
+            stack: GenStack {
+                frontend: Some("React".into()),
+                backend: None,
+                database: Some("SQLite".into()),
+                deployment: None,
+                pipes: None,
+            },
         };
         let v = save_generated_plan(&mut conn, pid, &plan).unwrap();
         // Complete the first phase so the package shows a status marker + resume.
         conn.execute("UPDATE phases SET status='done' WHERE project_id=?1 AND plan_version=?2 AND title='Setup'", rusqlite::params![pid, v]).unwrap();
 
         let files = package(&conn, pid).unwrap();
-        let plan_md = &files.iter().find(|f| f.path == ".planning/PLAN.md").unwrap().content;
+        let plan_md = &files
+            .iter()
+            .find(|f| f.path == ".planning/PLAN.md")
+            .unwrap()
+            .content;
         assert!(plan_md.contains("[x] done"), "done marker present");
-        assert!(plan_md.contains("[ ] not_started"), "not-started marker present");
-        assert!(plan_md.contains("Resume at “Build”."), "resume points to first not-done phase");
+        assert!(
+            plan_md.contains("[ ] not_started"),
+            "not-started marker present"
+        );
+        assert!(
+            plan_md.contains("Resume at “Build”."),
+            "resume points to first not-done phase"
+        );
         assert!(plan_md.contains("DB") && plan_md.contains("SQLite"));
 
-        assert!(files.iter().any(|f| f.path == ".planning/phases/phase-01-setup.md"));
-        assert!(files.iter().any(|f| f.path == ".planning/phases/phase-02-build.md"));
-        let claude = &files.iter().find(|f| f.path == "CLAUDE.md").unwrap().content;
+        assert!(files
+            .iter()
+            .any(|f| f.path == ".planning/phases/phase-01-setup.md"));
+        assert!(files
+            .iter()
+            .any(|f| f.path == ".planning/phases/phase-02-build.md"));
+        let claude = &files
+            .iter()
+            .find(|f| f.path == "CLAUDE.md")
+            .unwrap()
+            .content;
         assert!(claude.contains("Stack") && claude.contains("React"));
     }
 
     #[test]
     fn parses_owner_repo_from_various_urls() {
-        assert_eq!(parse_owner_repo("https://github.com/hotredsam/Review-Helper.git"), Some(("hotredsam".into(), "Review-Helper".into())));
-        assert_eq!(parse_owner_repo("https://github.com/o/r"), Some(("o".into(), "r".into())));
-        assert_eq!(parse_owner_repo("git@github.com:o/r.git"), Some(("o".into(), "r".into())));
+        assert_eq!(
+            parse_owner_repo("https://github.com/hotredsam/Review-Helper.git"),
+            Some(("hotredsam".into(), "Review-Helper".into()))
+        );
+        assert_eq!(
+            parse_owner_repo("https://github.com/o/r"),
+            Some(("o".into(), "r".into()))
+        );
+        assert_eq!(
+            parse_owner_repo("git@github.com:o/r.git"),
+            Some(("o".into(), "r".into()))
+        );
         assert_eq!(parse_owner_repo("o/r"), Some(("o".into(), "r".into())));
         assert_eq!(parse_owner_repo("not a url"), None);
     }
@@ -746,7 +891,11 @@ mod tests {
     #[test]
     fn no_plan_yields_empty_package() {
         let conn = db();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('Empty','new')", []).unwrap();
+        conn.execute(
+            "INSERT INTO projects (name, kind) VALUES ('Empty','new')",
+            [],
+        )
+        .unwrap();
         let pid = conn.last_insert_rowid();
         assert!(package(&conn, pid).unwrap().is_empty());
     }

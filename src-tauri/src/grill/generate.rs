@@ -57,7 +57,13 @@ pub struct UiSpec {
     pub max_label: Option<String>,
 }
 
-const UI_FIELDS: [&str; 5] = ["single_choice", "multi_choice", "scale", "short_text", "long_text"];
+const UI_FIELDS: [&str; 5] = [
+    "single_choice",
+    "multi_choice",
+    "scale",
+    "short_text",
+    "long_text",
+];
 
 /// Make a model UI spec safe to render: unknown fields and option-less choice
 /// fields fall back to `long_text` (the original free-text widget); scales get
@@ -140,7 +146,11 @@ pub fn target_for_depth(depth: i64) -> i64 {
 
 /// Pick uncovered bank topics to fill up to the depth target, skipping topics
 /// already present (non-deleted) for this project so re-grilling doesn't dupe.
-pub fn select_topics(conn: &Connection, project_id: i64, depth: i64) -> Result<Vec<&'static BankTopic>, String> {
+pub fn select_topics(
+    conn: &Connection,
+    project_id: i64,
+    depth: i64,
+) -> Result<Vec<&'static BankTopic>, String> {
     let total: i64 = conn
         .query_row(
             "SELECT count(*) FROM questions WHERE project_id = ?1 AND status != 'deleted'",
@@ -231,14 +241,17 @@ mod tests {
     }
 
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('G','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('G','new')", [])
+            .unwrap();
         conn.last_insert_rowid()
     }
 
     #[test]
     fn bank_loads_and_is_nonempty() {
         assert!(bank().len() >= 25, "expected a substantial topic bank");
-        assert!(bank().iter().all(|t| !t.topic.is_empty() && !t.dimension.is_empty()));
+        assert!(bank()
+            .iter()
+            .all(|t| !t.topic.is_empty() && !t.dimension.is_empty()));
     }
 
     #[test]
@@ -265,13 +278,19 @@ mod tests {
             )
             .unwrap();
         }
-        assert!(select_topics(&conn, pid, 1).unwrap().is_empty(), "target already met");
+        assert!(
+            select_topics(&conn, pid, 1).unwrap().is_empty(),
+            "target already met"
+        );
 
         // Raising depth to 2 (target 10) yields 5 more, none repeating a covered topic.
         let more = select_topics(&conn, pid, 2).unwrap();
         assert_eq!(more.len(), 5);
         let covered: std::collections::HashSet<_> = first.iter().map(|t| &t.topic).collect();
-        assert!(more.iter().all(|t| !covered.contains(&t.topic)), "no repeats");
+        assert!(
+            more.iter().all(|t| !covered.contains(&t.topic)),
+            "no repeats"
+        );
     }
 
     #[test]
@@ -287,7 +306,11 @@ mod tests {
         ]}}"#
         );
         let qs = parse_questions(&raw).unwrap();
-        assert_eq!(qs.len(), 1, "empty-question, empty-answer, and oversized entries dropped");
+        assert_eq!(
+            qs.len(),
+            1,
+            "empty-question, empty-answer, and oversized entries dropped"
+        );
         assert_eq!(qs[0].bank_topic, "Core problem");
 
         assert!(parse_questions("not json").is_err());

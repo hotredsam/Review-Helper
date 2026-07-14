@@ -42,11 +42,22 @@ const MAX_SECS: usize = 600;
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TranscribeEvent {
     /// loading_model | downloading | recording | transcribing
-    State { state: String },
-    ModelDownload { done: u64, total: u64 },
-    Partial { text: String },
-    Final { text: String },
-    Error { detail: String },
+    State {
+        state: String,
+    },
+    ModelDownload {
+        done: u64,
+        total: u64,
+    },
+    Partial {
+        text: String,
+    },
+    Final {
+        text: String,
+    },
+    Error {
+        detail: String,
+    },
 }
 
 fn emit(app: &AppHandle, ev: TranscribeEvent) {
@@ -63,7 +74,11 @@ fn model_candidates(app: &AppHandle) -> Vec<PathBuf> {
         out.push(dir.join("models").join(MODEL_FILE));
     }
     if let Some(home) = std::env::var_os("HOME") {
-        out.push(PathBuf::from(home).join("Library/Caches/review-helper-models").join(MODEL_FILE));
+        out.push(
+            PathBuf::from(home)
+                .join("Library/Caches/review-helper-models")
+                .join(MODEL_FILE),
+        );
     }
     out
 }
@@ -80,7 +95,11 @@ fn sha256_of(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 /// Find or download the model, verifying integrity. Emits download progress.
@@ -104,7 +123,12 @@ pub fn ensure_model(app: &AppHandle) -> Result<PathBuf, String> {
     let dest = dir.join(MODEL_FILE);
     let part = dir.join(format!("{MODEL_FILE}.part"));
 
-    emit(app, TranscribeEvent::State { state: "downloading".into() });
+    emit(
+        app,
+        TranscribeEvent::State {
+            state: "downloading".into(),
+        },
+    );
     let resp = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(1800))
         .build()
@@ -113,7 +137,10 @@ pub fn ensure_model(app: &AppHandle) -> Result<PathBuf, String> {
         .send()
         .map_err(|e| format!("Couldn't download the speech model: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("Couldn't download the speech model (HTTP {}).", resp.status()));
+        return Err(format!(
+            "Couldn't download the speech model (HTTP {}).",
+            resp.status()
+        ));
     }
 
     let mut reader = resp;
@@ -129,7 +156,13 @@ pub fn ensure_model(app: &AppHandle) -> Result<PathBuf, String> {
         std::io::Write::write_all(&mut out, &buf[..n]).map_err(|e| e.to_string())?;
         done += n as u64;
         if last_emit.elapsed() > Duration::from_millis(300) {
-            emit(app, TranscribeEvent::ModelDownload { done, total: MODEL_BYTES });
+            emit(
+                app,
+                TranscribeEvent::ModelDownload {
+                    done,
+                    total: MODEL_BYTES,
+                },
+            );
             last_emit = Instant::now();
         }
     }
@@ -160,10 +193,6 @@ static SESSION: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
 
 fn session_slot() -> &'static Mutex<Option<Session>> {
     SESSION.get_or_init(|| Mutex::new(None))
-}
-
-pub fn is_recording() -> bool {
-    session_slot().lock().map(|s| s.is_some()).unwrap_or(false)
 }
 
 /// Linear resampler to 16 kHz mono — accurate enough for speech, no extra dep.
@@ -229,7 +258,12 @@ pub fn start(app: AppHandle) -> Result<(), String> {
         }
     }
 
-    emit(&app, TranscribeEvent::State { state: "loading_model".into() });
+    emit(
+        &app,
+        TranscribeEvent::State {
+            state: "loading_model".into(),
+        },
+    );
     let model_path = ensure_model(&app)?;
 
     let (control_tx, control_rx) = std::sync::mpsc::channel::<Control>();
@@ -243,7 +277,9 @@ pub fn start(app: AppHandle) -> Result<(), String> {
     match ready_rx.recv_timeout(Duration::from_secs(60)) {
         Ok(Ok(())) => {
             let mut slot = session_slot().lock().unwrap_or_else(|p| p.into_inner());
-            *slot = Some(Session { control: control_tx });
+            *slot = Some(Session {
+                control: control_tx,
+            });
             Ok(())
         }
         Ok(Err(e)) => Err(e),
@@ -256,9 +292,10 @@ pub fn stop() -> Result<String, String> {
         let mut slot = session_slot().lock().unwrap_or_else(|p| p.into_inner());
         slot.take().ok_or("Not recording.")?.control
     };
-    let (tx, rx): (Sender<Result<String, String>>, Receiver<Result<String, String>>) =
-        std::sync::mpsc::channel();
-    control.send(Control::Stop(tx)).map_err(|_| "The recorder already exited.")?;
+    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    control
+        .send(Control::Stop(tx))
+        .map_err(|_| "The recorder already exited.")?;
     rx.recv_timeout(Duration::from_secs(120))
         .map_err(|_| "Transcription timed out.".to_string())?
 }
@@ -296,7 +333,8 @@ fn session_thread(
         Some(d) => d,
         None => {
             let _ = ready.send(Err(
-                "No microphone found. Check System Settings → Privacy & Security → Microphone.".into(),
+                "No microphone found. Check System Settings → Privacy & Security → Microphone."
+                    .into(),
             ));
             return;
         }
@@ -331,7 +369,12 @@ fn session_thread(
             }
         },
         move |e| {
-            emit(&err_app, TranscribeEvent::Error { detail: format!("Microphone error: {e}") });
+            emit(
+                &err_app,
+                TranscribeEvent::Error {
+                    detail: format!("Microphone error: {e}"),
+                },
+            );
         },
         None,
     ) {
@@ -348,7 +391,12 @@ fn session_thread(
         return;
     }
     let _ = ready.send(Ok(()));
-    emit(&app, TranscribeEvent::State { state: "recording".into() });
+    emit(
+        &app,
+        TranscribeEvent::State {
+            state: "recording".into(),
+        },
+    );
 
     // Partial loop: transcribe the last PARTIAL_WINDOW_SECS at a fixed cadence.
     let mut last_partial = String::new();
@@ -356,7 +404,12 @@ fn session_thread(
         match control.recv_timeout(PARTIAL_CADENCE) {
             Ok(Control::Stop(reply)) => {
                 drop(stream); // stop capture before the (possibly long) final pass
-                emit(&app, TranscribeEvent::State { state: "transcribing".into() });
+                emit(
+                    &app,
+                    TranscribeEvent::State {
+                        state: "transcribing".into(),
+                    },
+                );
                 let all = samples.lock().map(|b| b.clone()).unwrap_or_default();
                 let mut result = run_inference(&ctx, &all);
                 if overflow.load(Ordering::SeqCst) {
@@ -378,7 +431,11 @@ fn session_thread(
                 let window = {
                     let buf = samples.lock().map(|b| b.clone()).unwrap_or_default();
                     let max = SAMPLE_RATE * PARTIAL_WINDOW_SECS;
-                    if buf.len() > max { buf[buf.len() - max..].to_vec() } else { buf }
+                    if buf.len() > max {
+                        buf[buf.len() - max..].to_vec()
+                    } else {
+                        buf
+                    }
                 };
                 match run_inference(&ctx, &window) {
                     Ok(text) => {
@@ -434,19 +491,40 @@ mod tests {
             .status()
             .expect("say");
         std::process::Command::new("afconvert")
-            .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1", aiff.to_str().unwrap(), wav.to_str().unwrap()])
+            .args([
+                "-f",
+                "WAVE",
+                "-d",
+                "LEI16@16000",
+                "-c",
+                "1",
+                aiff.to_str().unwrap(),
+                wav.to_str().unwrap(),
+            ])
             .status()
             .expect("afconvert");
         let mut reader = hound_lite_read(&wav);
         let home = std::env::var("HOME").unwrap();
-        let model = PathBuf::from(home).join("Library/Caches/review-helper-models").join(MODEL_FILE);
-        let ctx = WhisperContext::new_with_params(model.to_string_lossy().as_ref(), WhisperContextParameters::default()).unwrap();
+        let model = PathBuf::from(home)
+            .join("Library/Caches/review-helper-models")
+            .join(MODEL_FILE);
+        let ctx = WhisperContext::new_with_params(
+            model.to_string_lossy().as_ref(),
+            WhisperContextParameters::default(),
+        )
+        .unwrap();
         let started = Instant::now();
         let text = run_inference(&ctx, &reader).unwrap();
         let secs = started.elapsed().as_secs_f64();
         let audio_secs = reader.len() as f64 / SAMPLE_RATE as f64;
-        println!("whisper-probe: {audio_secs:.1}s audio in {secs:.2}s ({:.1}x realtime): {text}", audio_secs / secs);
-        assert!(text.to_lowercase().contains("quick brown fox"), "got: {text}");
+        println!(
+            "whisper-probe: {audio_secs:.1}s audio in {secs:.2}s ({:.1}x realtime): {text}",
+            audio_secs / secs
+        );
+        assert!(
+            text.to_lowercase().contains("quick brown fox"),
+            "got: {text}"
+        );
         reader.clear();
     }
 

@@ -429,11 +429,20 @@ mod tests {
     #[test]
     fn learning_card_term_uniqueness_is_case_insensitive() {
         let conn = migrated_memory_db();
-        conn.execute("INSERT INTO learning_cards (term, source) VALUES ('Foo', 'seed')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO learning_cards (term, source) VALUES ('Foo', 'seed')",
+            [],
+        )
+        .unwrap();
         // A case-variant of an existing term collides — no duplicate card.
-        let dup = conn.execute("INSERT INTO learning_cards (term, source) VALUES ('foo', 'seed')", []);
-        assert!(dup.is_err(), "'foo' must collide with 'Foo' under NOCASE uniqueness");
+        let dup = conn.execute(
+            "INSERT INTO learning_cards (term, source) VALUES ('foo', 'seed')",
+            [],
+        );
+        assert!(
+            dup.is_err(),
+            "'foo' must collide with 'Foo' under NOCASE uniqueness"
+        );
     }
 
     #[test]
@@ -442,7 +451,10 @@ mod tests {
         let ms: i64 = conn
             .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ms, 5000, "busy_timeout is set so transient locks retry, not fail");
+        assert_eq!(
+            ms, 5000,
+            "busy_timeout is set so transient locks retry, not fail"
+        );
     }
 
     #[test]
@@ -458,11 +470,15 @@ mod tests {
     fn partial_base_schema_from_a_crashed_first_launch_recovers() {
         // Simulate the pre-fix failure mode: some tables exist, user_version 0.
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);").unwrap();
+        conn.execute_batch("CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT);")
+            .unwrap();
         run_migrations(&conn).expect("a partial base schema must not brick the app");
-        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let v: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
         assert!(v >= 10);
         // The real schema replaced the partial table (kind column exists).
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('ok','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('ok','new')", [])
+            .unwrap();
     }
 }

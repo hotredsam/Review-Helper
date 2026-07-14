@@ -115,10 +115,7 @@ fn split_owner_repo(rest: &str) -> Option<(String, String)> {
 /// Path 1: import a repo picked from the connected user's list.
 
 #[tauri::command]
-pub fn project_import_repo(
-    db: State<Db>,
-    full_name: String,
-) -> Result<Project, String> {
+pub fn project_import_repo(db: State<Db>, full_name: String) -> Result<Project, String> {
     // The renderer may only nominate a repository identity. Resolve all
     // credential-bearing clone metadata again in Rust; never trust the URL or
     // branch values that happened to be displayed in the webview.
@@ -174,7 +171,11 @@ pub fn project_create_repo(db: State<Db>, name: String, private: bool) -> Result
 /// Clone (or refresh) a project's repo into the app-data clone cache. Idempotent:
 /// the first call clones, later calls re-pull. Used on attach and on "refresh".
 #[tauri::command]
-pub async fn project_clone(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Result<Project, String> {
+pub async fn project_clone(
+    app: AppHandle,
+    db: State<'_, Db>,
+    project_id: i64,
+) -> Result<Project, String> {
     let project = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         projects::get(&conn, project_id)?.ok_or("Project not found.")?
@@ -185,9 +186,8 @@ pub async fn project_clone(app: AppHandle, db: State<'_, Db>, project_id: i64) -
     // Revalidate persisted values immediately before exposing a credential to
     // Git. This also protects older databases and post-storage corruption.
     let url = clone::canonical_github_clone_url(&url)?;
-    let branch = clone::validate_github_branch(
-        project.default_branch.as_deref().unwrap_or("main"),
-    )?;
+    let branch =
+        clone::validate_github_branch(project.default_branch.as_deref().unwrap_or("main"))?;
     let token = keychain::get_token()?.ok_or("Not connected to GitHub.")?;
 
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -211,11 +211,26 @@ mod tests {
     fn parses_repo_refs_in_several_forms() {
         let expected = Some(("hotredsam".to_string(), "Review-Helper".to_string()));
         assert_eq!(parse_repo_ref("hotredsam/Review-Helper"), expected);
-        assert_eq!(parse_repo_ref("https://github.com/hotredsam/Review-Helper"), expected);
-        assert_eq!(parse_repo_ref("https://github.com/hotredsam/Review-Helper.git"), expected);
-        assert_eq!(parse_repo_ref("https://github.com/hotredsam/Review-Helper/"), expected);
-        assert_eq!(parse_repo_ref("git@github.com:hotredsam/Review-Helper.git"), expected);
-        assert_eq!(parse_repo_ref("github.com/hotredsam/Review-Helper"), expected);
+        assert_eq!(
+            parse_repo_ref("https://github.com/hotredsam/Review-Helper"),
+            expected
+        );
+        assert_eq!(
+            parse_repo_ref("https://github.com/hotredsam/Review-Helper.git"),
+            expected
+        );
+        assert_eq!(
+            parse_repo_ref("https://github.com/hotredsam/Review-Helper/"),
+            expected
+        );
+        assert_eq!(
+            parse_repo_ref("git@github.com:hotredsam/Review-Helper.git"),
+            expected
+        );
+        assert_eq!(
+            parse_repo_ref("github.com/hotredsam/Review-Helper"),
+            expected
+        );
     }
 
     #[test]
@@ -229,10 +244,16 @@ mod tests {
     #[test]
     fn rejects_plaintext_http_github_urls() {
         // http:// is MITM-able; only https/ssh/bare forms are accepted.
-        assert_eq!(parse_repo_ref("http://github.com/hotredsam/Review-Helper"), None);
+        assert_eq!(
+            parse_repo_ref("http://github.com/hotredsam/Review-Helper"),
+            None
+        );
         // The secure forms still parse.
         let expected = Some(("hotredsam".to_string(), "Review-Helper".to_string()));
-        assert_eq!(parse_repo_ref("https://github.com/hotredsam/Review-Helper"), expected);
+        assert_eq!(
+            parse_repo_ref("https://github.com/hotredsam/Review-Helper"),
+            expected
+        );
         assert_eq!(parse_repo_ref("hotredsam/Review-Helper"), expected);
     }
 }

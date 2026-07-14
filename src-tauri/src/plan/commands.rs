@@ -24,8 +24,13 @@ pub struct PlanGate(pub Mutex<HashMap<i64, Arc<Mutex<()>>>>);
 #[derive(Serialize, Clone)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AnalysisEvent {
-    Started { project_id: i64 },
-    Tool { project_id: i64, name: String },
+    Started {
+        project_id: i64,
+    },
+    Tool {
+        project_id: i64,
+        name: String,
+    },
     Done {
         project_id: i64,
         version: i64,
@@ -33,7 +38,10 @@ pub enum AnalysisEvent {
         phases: usize,
         source: String,
     },
-    Failed { project_id: i64, detail: String },
+    Failed {
+        project_id: i64,
+        detail: String,
+    },
 }
 
 /// Analyze a project's clone (read-only) into a first plan, on a background thread.
@@ -69,7 +77,15 @@ pub fn analyze_project(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Re
     let report = app.clone();
     crate::util::spawn_guarded(
         move || generate_plan(app, project_id, req, "analyze"),
-        move || { let _ = report.emit("analysis-event", &AnalysisEvent::Failed { project_id, detail: "Analysis crashed unexpectedly.".into() }); },
+        move || {
+            let _ = report.emit(
+                "analysis-event",
+                &AnalysisEvent::Failed {
+                    project_id,
+                    detail: "Analysis crashed unexpectedly.".into(),
+                },
+            );
+        },
     );
     Ok(())
 }
@@ -100,14 +116,26 @@ pub fn kickoff_project(
     let report = app.clone();
     crate::util::spawn_guarded(
         move || generate_plan(app, project_id, req, "kickoff"),
-        move || { let _ = report.emit("analysis-event", &AnalysisEvent::Failed { project_id, detail: "Plan generation crashed unexpectedly.".into() }); },
+        move || {
+            let _ = report.emit(
+                "analysis-event",
+                &AnalysisEvent::Failed {
+                    project_id,
+                    detail: "Plan generation crashed unexpectedly.".into(),
+                },
+            );
+        },
     );
     Ok(())
 }
 
 /// Record the kickoff description as an answered question so it grounds future
 /// model calls and shows up in the project's panes.
-fn store_kickoff_answer(conn: &Connection, project_id: i64, description: &str) -> Result<(), String> {
+fn store_kickoff_answer(
+    conn: &Connection,
+    project_id: i64,
+    description: &str,
+) -> Result<(), String> {
     conn.execute(
         "INSERT INTO questions (project_id, text, status) VALUES (?1, 'What are you building?', 'answered')",
         params![project_id],
@@ -134,7 +162,12 @@ fn generate_plan(app: AppHandle, project_id: i64, mut req: ModelRequest, source:
     let gate = app.state::<PlanGate>();
     let plock = match gate.0.lock() {
         Ok(mut m) => m.entry(project_id).or_default().clone(),
-        Err(e) => return emit(AnalysisEvent::Failed { project_id, detail: e.to_string() }),
+        Err(e) => {
+            return emit(AnalysisEvent::Failed {
+                project_id,
+                detail: e.to_string(),
+            })
+        }
     };
     // Recover from poisoning: a prior run that panicked while holding the gate
     // would otherwise lock out all future plan generation for this project. The
@@ -159,14 +192,16 @@ fn generate_plan(app: AppHandle, project_id: i64, mut req: ModelRequest, source:
             None => req.system_append = Some(review_profile.clone()),
         }
     }
-    crate::model::commands::provider_for(&config).run(&req, &token, &mut |event: ModelEvent| match event {
-        ModelEvent::ToolUse { name } => emit(AnalysisEvent::Tool { project_id, name }),
-        ModelEvent::Completed { text, .. } => final_text = Some(text),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
-            failure = Some(detail)
+    crate::model::commands::provider_for(&config).run(&req, &token, &mut |event: ModelEvent| {
+        match event {
+            ModelEvent::ToolUse { name } => emit(AnalysisEvent::Tool { project_id, name }),
+            ModelEvent::Completed { text, .. } => final_text = Some(text),
+            ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+                failure = Some(detail)
+            }
+            ModelEvent::Stopped => failure = Some("Stopped.".into()),
+            _ => {}
         }
-        ModelEvent::Stopped => failure = Some("Stopped.".into()),
-        _ => {}
     });
     crate::model::registry::finish(&run_key);
 
@@ -214,7 +249,12 @@ fn generate_plan(app: AppHandle, project_id: i64, mut req: ModelRequest, source:
 
 /// Save a fresh plan version + record its audit entry atomically (analyze /
 /// kickoff / rebuild — no status carry).
-fn commit_fresh(conn: &mut Connection, project_id: i64, plan: &parse::GeneratedPlan, source: &str) -> Result<i64, String> {
+fn commit_fresh(
+    conn: &mut Connection,
+    project_id: i64,
+    plan: &parse::GeneratedPlan,
+    source: &str,
+) -> Result<i64, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let version = store::save_into_tx(&tx, project_id, plan)?;
     crate::audit::record(&tx, project_id, version, source)?;
@@ -225,7 +265,12 @@ fn commit_fresh(conn: &mut Connection, project_id: i64, plan: &parse::GeneratedP
 /// Save the merged plan, carry completion forward, mark incorporated features
 /// in_plan, and record the audit entry — all in ONE transaction so a failure
 /// can't leave a persisted plan with reset progress or a stale inbox.
-fn commit_merge(conn: &mut Connection, project_id: i64, plan: &parse::GeneratedPlan, feature_ids: &[i64]) -> Result<i64, String> {
+fn commit_merge(
+    conn: &mut Connection,
+    project_id: i64,
+    plan: &parse::GeneratedPlan,
+    feature_ids: &[i64],
+) -> Result<i64, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let version = store::save_into_tx(&tx, project_id, plan)?;
     let _warnings = store::carry_into_tx(&tx, project_id, version)?;
@@ -249,17 +294,29 @@ pub fn update_plan(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Result
             .ok_or("No plan to update yet — analyze or kick off a plan first.")?;
 
         let mut summary = String::new();
-        if let Some(cs) = plan.current_state.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(cs) = plan
+            .current_state
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
             summary.push_str(&format!("Current state: {cs}\n\n"));
         }
         summary.push_str("Phases:\n");
         for ph in &plan.phases {
-            summary.push_str(&format!("- [{}] {}: {}\n", ph.status, ph.title, ph.goal.as_deref().unwrap_or("")));
+            summary.push_str(&format!(
+                "- [{}] {}: {}\n",
+                ph.status,
+                ph.title,
+                ph.goal.as_deref().unwrap_or("")
+            ));
         }
 
         let ctx = ProjectContext::assemble(&conn, project_id)?;
-        let answers: Vec<(String, String)> =
-            ctx.answers.iter().map(|a| (a.question.clone(), a.answer.clone())).collect();
+        let answers: Vec<(String, String)> = ctx
+            .answers
+            .iter()
+            .map(|a| (a.question.clone(), a.answer.clone()))
+            .collect();
 
         let feats: Vec<crate::features::Feature> = crate::features::list(&conn, project_id)?
             .into_iter()
@@ -267,10 +324,12 @@ pub fn update_plan(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Result
             .collect();
         let feature_lines: Vec<String> = feats
             .iter()
-            .map(|f| match f.detail.as_deref().filter(|d| !d.trim().is_empty()) {
-                Some(d) => format!("{} — {}", f.title, d),
-                None => f.title.clone(),
-            })
+            .map(
+                |f| match f.detail.as_deref().filter(|d| !d.trim().is_empty()) {
+                    Some(d) => format!("{} — {}", f.title, d),
+                    None => f.title.clone(),
+                },
+            )
             .collect();
         let feature_ids: Vec<i64> = feats.iter().map(|f| f.id).collect();
 
@@ -278,7 +337,8 @@ pub fn update_plan(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Result
             return Err("No new ideas or answers to incorporate — add to the inbox or answer questions first.".into());
         }
 
-        let mut req = ModelRequest::planning(prompts::merge_user(&summary, &answers, &feature_lines));
+        let mut req =
+            ModelRequest::planning(prompts::merge_user(&summary, &answers, &feature_lines));
         req.system_append = Some(format!("{}\n\n{}", prompts::MERGE_SYSTEM, ctx.to_prompt()));
         if let Some(cp) = project.clone_path.as_deref() {
             if std::path::Path::new(cp).join(".git").is_dir() {
@@ -292,7 +352,15 @@ pub fn update_plan(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Result
     let report = app.clone();
     crate::util::spawn_guarded(
         move || run_merge(app, project_id, req, feature_ids),
-        move || { let _ = report.emit("analysis-event", &AnalysisEvent::Failed { project_id, detail: "Plan update crashed unexpectedly.".into() }); },
+        move || {
+            let _ = report.emit(
+                "analysis-event",
+                &AnalysisEvent::Failed {
+                    project_id,
+                    detail: "Plan update crashed unexpectedly.".into(),
+                },
+            );
+        },
     );
     Ok(())
 }
@@ -309,7 +377,12 @@ fn run_merge(app: AppHandle, project_id: i64, mut req: ModelRequest, feature_ids
     let gate = app.state::<PlanGate>();
     let plock = match gate.0.lock() {
         Ok(mut m) => m.entry(project_id).or_default().clone(),
-        Err(e) => return emit(AnalysisEvent::Failed { project_id, detail: e.to_string() }),
+        Err(e) => {
+            return emit(AnalysisEvent::Failed {
+                project_id,
+                detail: e.to_string(),
+            })
+        }
     };
     // Recover from poisoning: a prior run that panicked while holding the gate
     // would otherwise lock out all future plan generation for this project. The
@@ -334,12 +407,16 @@ fn run_merge(app: AppHandle, project_id: i64, mut req: ModelRequest, feature_ids
             None => req.system_append = Some(review_profile.clone()),
         }
     }
-    crate::model::commands::provider_for(&config).run(&req, &token, &mut |event: ModelEvent| match event {
-        ModelEvent::ToolUse { name } => emit(AnalysisEvent::Tool { project_id, name }),
-        ModelEvent::Completed { text, .. } => final_text = Some(text),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => failure = Some(detail),
-        ModelEvent::Stopped => failure = Some("Stopped.".into()),
-        _ => {}
+    crate::model::commands::provider_for(&config).run(&req, &token, &mut |event: ModelEvent| {
+        match event {
+            ModelEvent::ToolUse { name } => emit(AnalysisEvent::Tool { project_id, name }),
+            ModelEvent::Completed { text, .. } => final_text = Some(text),
+            ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+                failure = Some(detail)
+            }
+            ModelEvent::Stopped => failure = Some("Stopped.".into()),
+            _ => {}
+        }
     });
     crate::model::registry::finish(&run_key);
     if let Some(detail) = failure {
@@ -347,7 +424,12 @@ fn run_merge(app: AppHandle, project_id: i64, mut req: ModelRequest, feature_ids
     }
     let text = match final_text {
         Some(t) => t,
-        None => return emit(AnalysisEvent::Failed { project_id, detail: "The model produced no result.".into() }),
+        None => {
+            return emit(AnalysisEvent::Failed {
+                project_id,
+                detail: "The model produced no result.".into(),
+            })
+        }
     };
     let plan = match parse::parse_plan(&text) {
         Ok(p) => p,
@@ -382,7 +464,11 @@ pub fn rebuild_plan(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Resul
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let project = projects::get(&conn, project_id)?.ok_or("Project not found.")?;
         let context = ProjectContext::assemble(&conn, project_id)?.to_prompt();
-        match project.clone_path.as_deref().filter(|cp| std::path::Path::new(cp).join(".git").is_dir()) {
+        match project
+            .clone_path
+            .as_deref()
+            .filter(|cp| std::path::Path::new(cp).join(".git").is_dir())
+        {
             Some(cp) => {
                 let docs = ingest::collect_existing_docs(cp);
                 let user = if docs.is_empty() {
@@ -408,7 +494,15 @@ pub fn rebuild_plan(app: AppHandle, db: State<'_, Db>, project_id: i64) -> Resul
     let report = app.clone();
     crate::util::spawn_guarded(
         move || generate_plan(app, project_id, req, "rebuild"),
-        move || { let _ = report.emit("analysis-event", &AnalysisEvent::Failed { project_id, detail: "Plan rebuild crashed unexpectedly.".into() }); },
+        move || {
+            let _ = report.emit(
+                "analysis-event",
+                &AnalysisEvent::Failed {
+                    project_id,
+                    detail: "Plan rebuild crashed unexpectedly.".into(),
+                },
+            );
+        },
     );
     Ok(())
 }
@@ -450,17 +544,20 @@ pub fn get_plan(db: State<'_, Db>, project_id: i64) -> Result<Option<store::Plan
 
 #[cfg(test)]
 mod tests {
-    use crate::model::claude::ClaudeCodeProvider;
-    use crate::model::ModelProvider;
     use super::*;
     use crate::db::init_connection;
+    use crate::model::claude::ClaudeCodeProvider;
+    use crate::model::ModelProvider;
 
     #[test]
     fn kickoff_answer_is_stored_and_in_context() {
         let conn = Connection::open_in_memory().unwrap();
         init_connection(&conn).unwrap();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('Blank', 'new')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (name, kind) VALUES ('Blank', 'new')",
+            [],
+        )
+        .unwrap();
         let pid = conn.last_insert_rowid();
 
         store_kickoff_answer(&conn, pid, "A markdown note CLI").unwrap();
@@ -494,11 +591,15 @@ mod tests {
         req.model = Some("sonnet".into());
 
         let mut text = None;
-        ClaudeCodeProvider::new().run(&req, &crate::model::CancelToken::new(), &mut |e: ModelEvent| {
-            if let ModelEvent::Completed { text: t, .. } = e {
-                text = Some(t);
-            }
-        });
+        ClaudeCodeProvider::new().run(
+            &req,
+            &crate::model::CancelToken::new(),
+            &mut |e: ModelEvent| {
+                if let ModelEvent::Completed { text: t, .. } = e {
+                    text = Some(t);
+                }
+            },
+        );
         let plan = parse::parse_plan(&text.expect("model returned a result")).expect("plan parses");
         let blob = format!(
             "{} {} {}",
@@ -529,14 +630,21 @@ mod tests {
         req.model = Some("sonnet".into());
 
         let mut text = None;
-        ClaudeCodeProvider::new().run(&req, &crate::model::CancelToken::new(), &mut |e: ModelEvent| {
-            if let ModelEvent::Completed { text: t, .. } = e {
-                text = Some(t);
-            }
-        });
+        ClaudeCodeProvider::new().run(
+            &req,
+            &crate::model::CancelToken::new(),
+            &mut |e: ModelEvent| {
+                if let ModelEvent::Completed { text: t, .. } = e {
+                    text = Some(t);
+                }
+            },
+        );
         let plan = parse::parse_plan(&text.expect("model returned a result")).expect("plan parses");
         assert!(!plan.current_state.trim().is_empty());
-        assert!(!plan.phases.is_empty(), "a described project should yield phases");
+        assert!(
+            !plan.phases.is_empty(),
+            "a described project should yield phases"
+        );
     }
 
     #[test]
@@ -561,11 +669,15 @@ mod tests {
         req.model = Some("sonnet".into());
 
         let mut text = None;
-        ClaudeCodeProvider::new().run(&req, &crate::model::CancelToken::new(), &mut |e: ModelEvent| {
-            if let ModelEvent::Completed { text: t, .. } = e {
-                text = Some(t);
-            }
-        });
+        ClaudeCodeProvider::new().run(
+            &req,
+            &crate::model::CancelToken::new(),
+            &mut |e: ModelEvent| {
+                if let ModelEvent::Completed { text: t, .. } = e {
+                    text = Some(t);
+                }
+            },
+        );
         let text = text.expect("model returned a result");
         let plan = parse::parse_plan(&text).expect("plan should parse");
         assert!(!plan.current_state.trim().is_empty());

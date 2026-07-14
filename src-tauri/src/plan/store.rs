@@ -54,7 +54,11 @@ pub fn save_generated_plan(
 
 /// Insert a plan version + its phases/tasks/decisions/stack within a caller's
 /// transaction (so an update can save + carry status atomically).
-pub(crate) fn save_into_tx(tx: &Connection, project_id: i64, plan: &GeneratedPlan) -> Result<i64, String> {
+pub(crate) fn save_into_tx(
+    tx: &Connection,
+    project_id: i64,
+    plan: &GeneratedPlan,
+) -> Result<i64, String> {
     let version: i64 = tx
         .query_row(
             "SELECT COALESCE(MAX(version), 0) + 1 FROM plans WHERE project_id = ?1",
@@ -75,7 +79,14 @@ pub(crate) fn save_into_tx(tx: &Connection, project_id: i64, plan: &GeneratedPla
         tx.execute(
             "INSERT INTO phases (project_id, plan_version, idx, title, goal, marker) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![project_id, version, i as i64, ph.title, opt(&ph.goal), marker],
+            params![
+                project_id,
+                version,
+                i as i64,
+                ph.title,
+                opt(&ph.goal),
+                marker
+            ],
         )
         .map_err(|e| e.to_string())?;
         let phase_id = tx.last_insert_rowid();
@@ -83,7 +94,13 @@ pub(crate) fn save_into_tx(tx: &Connection, project_id: i64, plan: &GeneratedPla
             tx.execute(
                 "INSERT INTO tasks (phase_id, idx, title, body_md, verification) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![phase_id, j as i64, t.title, opt(&t.body), opt(&t.verification)],
+                params![
+                    phase_id,
+                    j as i64,
+                    t.title,
+                    opt(&t.body),
+                    opt(&t.verification)
+                ],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -154,7 +171,11 @@ pub(crate) fn save_into_tx(tx: &Connection, project_id: i64, plan: &GeneratedPla
 /// Carry completion forward (own transaction). Returns any loss warnings.
 /// Test convenience wrapper; production uses carry_into_tx inside commit_merge.
 #[cfg(test)]
-pub fn carry_status(conn: &mut Connection, project_id: i64, new_version: i64) -> Result<Vec<String>, String> {
+pub fn carry_status(
+    conn: &mut Connection,
+    project_id: i64,
+    new_version: i64,
+) -> Result<Vec<String>, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let warnings = carry_into_tx(&tx, project_id, new_version)?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -176,7 +197,11 @@ struct PriorPhase {
 /// a renamed phase doesn't silently reset — the core guard against the
 /// "restart at Phase 1" bug. Returns warnings for any completed prior phase
 /// that couldn't be matched (so the merge can surface a heads-up).
-pub(crate) fn carry_into_tx(tx: &Connection, project_id: i64, new_version: i64) -> Result<Vec<String>, String> {
+pub(crate) fn carry_into_tx(
+    tx: &Connection,
+    project_id: i64,
+    new_version: i64,
+) -> Result<Vec<String>, String> {
     let prior = new_version - 1;
     let mut warnings = Vec::new();
     if prior < 1 {
@@ -203,16 +228,22 @@ pub(crate) fn carry_into_tx(tx: &Connection, project_id: i64, new_version: i64) 
         let mut stmt = tx
             .prepare("SELECT id, marker FROM phases WHERE project_id = ?1 AND plan_version = ?2")
             .map_err(|e| e.to_string())?;
-        stmt.query_map(params![project_id, prior], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-            .and_then(Iterator::collect)
-            .map_err(|e| e.to_string())?
+        stmt.query_map(params![project_id, prior], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .and_then(Iterator::collect)
+        .map_err(|e| e.to_string())?
     };
     let new_phases: Vec<(i64, i64, String)> = {
         let mut stmt = tx
             .prepare("SELECT id, idx, marker FROM phases WHERE project_id = ?1 AND plan_version = ?2 ORDER BY idx")
             .map_err(|e| e.to_string())?;
         stmt.query_map(params![project_id, new_version], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .and_then(Iterator::collect)
         .map_err(|e| e.to_string())?
@@ -227,7 +258,11 @@ pub(crate) fn carry_into_tx(tx: &Connection, project_id: i64, new_version: i64) 
             .map(|(pid, _)| *pid);
         let matched = prior_id_by_marker
             .and_then(|pid| prior_phases.iter().find(|p| p.id == pid))
-            .or_else(|| prior_phases.iter().find(|p| p.idx == *new_idx && !consumed.contains(&p.id)))
+            .or_else(|| {
+                prior_phases
+                    .iter()
+                    .find(|p| p.idx == *new_idx && !consumed.contains(&p.id))
+            })
             .cloned();
 
         if let Some(pp) = matched {
@@ -261,7 +296,11 @@ fn carry_tasks(tx: &Connection, prior_phase_id: i64, new_phase_id: i64) -> Resul
             .prepare("SELECT idx, title, status FROM tasks WHERE phase_id = ?1 ORDER BY idx")
             .map_err(|e| e.to_string())?;
         stmt.query_map([prior_phase_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .and_then(Iterator::collect)
         .map_err(|e| e.to_string())?
@@ -271,7 +310,11 @@ fn carry_tasks(tx: &Connection, prior_phase_id: i64, new_phase_id: i64) -> Resul
             .prepare("SELECT id, idx, title FROM tasks WHERE phase_id = ?1 ORDER BY idx")
             .map_err(|e| e.to_string())?;
         stmt.query_map([new_phase_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
         .and_then(Iterator::collect)
         .map_err(|e| e.to_string())?
@@ -281,12 +324,19 @@ fn carry_tasks(tx: &Connection, prior_phase_id: i64, new_phase_id: i64) -> Resul
         let m = prior
             .iter()
             .find(|(pidx, pt, _)| pt == title && !used.contains(pidx))
-            .or_else(|| prior.iter().find(|(pidx, _, _)| pidx == tidx && !used.contains(pidx)));
+            .or_else(|| {
+                prior
+                    .iter()
+                    .find(|(pidx, _, _)| pidx == tidx && !used.contains(pidx))
+            });
         if let Some((pidx, _, status)) = m {
             used.insert(*pidx);
             if status != "not_started" {
-                tx.execute("UPDATE tasks SET status = ?1 WHERE id = ?2", params![status, tid])
-                    .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "UPDATE tasks SET status = ?1 WHERE id = ?2",
+                    params![status, tid],
+                )
+                .map_err(|e| e.to_string())?;
             }
         }
     }
@@ -464,8 +514,11 @@ mod tests {
     }
 
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('Demo', 'new')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (name, kind) VALUES ('Demo', 'new')",
+            [],
+        )
+        .unwrap();
         conn.last_insert_rowid()
     }
 
@@ -513,20 +566,32 @@ mod tests {
         assert_eq!(view.current_state.as_deref(), Some("A scaffold."));
         assert_eq!(view.phases.len(), 1);
         assert_eq!(view.phases[0].title, "Set up");
-        assert_eq!(view.phases[0].tasks[0].verification.as_deref(), Some("it runs"));
+        assert_eq!(
+            view.phases[0].tasks[0].verification.as_deref(),
+            Some("it runs")
+        );
         assert_eq!(view.phases[0].status, "not_started");
         assert_eq!(view.decisions[0].choice, "SQLite");
         // stack: only the two non-null panes
         assert_eq!(view.stack.len(), 2);
-        assert!(view.stack.iter().any(|s| s.pane == "backend" && s.choice.as_deref() == Some("Rust")));
+        assert!(view
+            .stack
+            .iter()
+            .any(|s| s.pane == "backend" && s.choice.as_deref() == Some("Rust")));
     }
 
     #[test]
     fn versions_increment() {
         let mut conn = db();
         let pid = project(&conn);
-        assert_eq!(save_generated_plan(&mut conn, pid, &sample_plan()).unwrap(), 1);
-        assert_eq!(save_generated_plan(&mut conn, pid, &sample_plan()).unwrap(), 2);
+        assert_eq!(
+            save_generated_plan(&mut conn, pid, &sample_plan()).unwrap(),
+            1
+        );
+        assert_eq!(
+            save_generated_plan(&mut conn, pid, &sample_plan()).unwrap(),
+            2
+        );
         assert_eq!(get_plan(&conn, pid).unwrap().unwrap().version, 2);
     }
 
@@ -543,7 +608,11 @@ mod tests {
         let pid = project(&conn);
         let v1 = save_generated_plan(&mut conn, pid, &sample_plan()).unwrap();
         // The builder completed the v1 phase + its task.
-        conn.execute("UPDATE phases SET status='done' WHERE project_id=?1 AND plan_version=?2", params![pid, v1]).unwrap();
+        conn.execute(
+            "UPDATE phases SET status='done' WHERE project_id=?1 AND plan_version=?2",
+            params![pid, v1],
+        )
+        .unwrap();
         conn.execute(
             "UPDATE tasks SET status='done' WHERE phase_id IN (SELECT id FROM phases WHERE project_id=?1 AND plan_version=?2)",
             params![pid, v1],
@@ -552,14 +621,24 @@ mod tests {
 
         // An update produces v2 with the same phase title (same marker).
         let v2 = save_generated_plan(&mut conn, pid, &sample_plan()).unwrap();
-        assert_eq!(get_plan(&conn, pid).unwrap().unwrap().phases[0].status, "not_started", "fresh v2 starts not_started");
+        assert_eq!(
+            get_plan(&conn, pid).unwrap().unwrap().phases[0].status,
+            "not_started",
+            "fresh v2 starts not_started"
+        );
 
         let warnings = carry_status(&mut conn, pid, v2).unwrap();
         assert!(warnings.is_empty(), "nothing lost on an identical merge");
         let view = get_plan(&conn, pid).unwrap().unwrap();
         assert_eq!(view.version, v2);
-        assert_eq!(view.phases[0].status, "done", "phase completion carried over by marker");
-        assert_eq!(view.phases[0].tasks[0].status, "done", "task completion carried over by title");
+        assert_eq!(
+            view.phases[0].status, "done",
+            "phase completion carried over by marker"
+        );
+        assert_eq!(
+            view.phases[0].tasks[0].status, "done",
+            "task completion carried over by title"
+        );
     }
 
     // A multi-phase plan helper for reorder/rename tests.
@@ -576,18 +655,33 @@ mod tests {
                     goal: "g".into(),
                     tasks: tasks
                         .iter()
-                        .map(|t| GenTask { title: (*t).into(), body: "".into(), verification: "v".into() })
+                        .map(|t| GenTask {
+                            title: (*t).into(),
+                            body: "".into(),
+                            verification: "v".into(),
+                        })
                         .collect(),
                 })
                 .collect(),
             decisions: vec![],
-            stack: GenStack { frontend: None, backend: None, database: None, deployment: None, pipes: None },
+            stack: GenStack {
+                frontend: None,
+                backend: None,
+                database: None,
+                deployment: None,
+                pipes: None,
+            },
         }
     }
 
     fn phase_status(conn: &Connection, pid: i64, title: &str) -> String {
         let view = get_plan(conn, pid).unwrap().unwrap();
-        view.phases.iter().find(|p| p.title == title).unwrap().status.clone()
+        view.phases
+            .iter()
+            .find(|p| p.title == title)
+            .unwrap()
+            .status
+            .clone()
     }
 
     #[test]
@@ -595,7 +689,12 @@ mod tests {
         let mut conn = db();
         let pid = project(&conn);
         // v1: [Setup, Build]; complete "Build".
-        let v1 = save_generated_plan(&mut conn, pid, &plan_with(&[("Setup", &["a"]), ("Build", &["x"])])).unwrap();
+        let v1 = save_generated_plan(
+            &mut conn,
+            pid,
+            &plan_with(&[("Setup", &["a"]), ("Build", &["x"])]),
+        )
+        .unwrap();
         conn.execute(
             "UPDATE phases SET status='done' WHERE project_id=?1 AND plan_version=?2 AND title='Build'",
             params![pid, v1],
@@ -603,23 +702,49 @@ mod tests {
         .unwrap();
 
         // v2 REORDERS to [Build, Setup] (markers are index-free) — Build stays done.
-        let v2 = save_generated_plan(&mut conn, pid, &plan_with(&[("Build", &["x"]), ("Setup", &["a"])])).unwrap();
+        let v2 = save_generated_plan(
+            &mut conn,
+            pid,
+            &plan_with(&[("Build", &["x"]), ("Setup", &["a"])]),
+        )
+        .unwrap();
         let w2 = carry_status(&mut conn, pid, v2).unwrap();
         assert!(w2.is_empty(), "reorder loses nothing: {w2:?}");
-        assert_eq!(phase_status(&conn, pid, "Build"), "done", "reordered done phase preserved");
+        assert_eq!(
+            phase_status(&conn, pid, "Build"),
+            "done",
+            "reordered done phase preserved"
+        );
 
         // v3 RENAMES "Build" -> "Build it" at the same position — idx fallback carries it.
-        let v3 = save_generated_plan(&mut conn, pid, &plan_with(&[("Build it", &["x"]), ("Setup", &["a"])])).unwrap();
+        let v3 = save_generated_plan(
+            &mut conn,
+            pid,
+            &plan_with(&[("Build it", &["x"]), ("Setup", &["a"])]),
+        )
+        .unwrap();
         let w3 = carry_status(&mut conn, pid, v3).unwrap();
-        assert!(w3.is_empty(), "rename at same position loses nothing: {w3:?}");
-        assert_eq!(phase_status(&conn, pid, "Build it"), "done", "renamed done phase carried by position");
+        assert!(
+            w3.is_empty(),
+            "rename at same position loses nothing: {w3:?}"
+        );
+        assert_eq!(
+            phase_status(&conn, pid, "Build it"),
+            "done",
+            "renamed done phase carried by position"
+        );
     }
 
     #[test]
     fn carry_status_warns_when_a_completed_phase_is_dropped() {
         let mut conn = db();
         let pid = project(&conn);
-        let v1 = save_generated_plan(&mut conn, pid, &plan_with(&[("Keep", &["k"]), ("Done thing", &["d"])])).unwrap();
+        let v1 = save_generated_plan(
+            &mut conn,
+            pid,
+            &plan_with(&[("Keep", &["k"]), ("Done thing", &["d"])]),
+        )
+        .unwrap();
         conn.execute(
             "UPDATE phases SET status='done' WHERE project_id=?1 AND plan_version=?2 AND title='Done thing'",
             params![pid, v1],
@@ -635,7 +760,8 @@ mod tests {
     #[test]
     fn plan_updates_upsert_decisions_instead_of_duplicating() {
         let mut conn = db();
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('P','new')", [])
+            .unwrap();
         let pid = conn.last_insert_rowid();
         let mut plan = GeneratedPlan {
             current_state: "x".into(),
@@ -643,24 +769,48 @@ mod tests {
             confidence: "low".into(),
             notes: "".into(),
             phases: vec![],
-            decisions: vec![GenDecision { topic: "Database".into(), choice: "SQLite".into(), rationale: "simple".into(), alternatives: "".into(), consequences: "".into() }],
-            stack: GenStack { frontend: None, backend: None, database: None, deployment: None, pipes: None },
+            decisions: vec![GenDecision {
+                topic: "Database".into(),
+                choice: "SQLite".into(),
+                rationale: "simple".into(),
+                alternatives: "".into(),
+                consequences: "".into(),
+            }],
+            stack: GenStack {
+                frontend: None,
+                backend: None,
+                database: None,
+                deployment: None,
+                pipes: None,
+            },
         };
         save_generated_plan(&mut conn, pid, &plan).unwrap();
         plan.decisions[0].choice = "Postgres".into();
         save_generated_plan(&mut conn, pid, &plan).unwrap();
 
         let (count, choice): (i64, String) = conn
-            .query_row("SELECT COUNT(*), MAX(choice) FROM decisions WHERE project_id = ?1", [pid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT COUNT(*), MAX(choice) FROM decisions WHERE project_id = ?1",
+                [pid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!(count, 1, "rebuild must not duplicate the decision");
         assert_eq!(choice, "Postgres", "the active row is refreshed in place");
 
         // A superseded topic stays superseded — the plan never resurrects it.
-        conn.execute("UPDATE decisions SET status = 'superseded' WHERE project_id = ?1", [pid]).unwrap();
+        conn.execute(
+            "UPDATE decisions SET status = 'superseded' WHERE project_id = ?1",
+            [pid],
+        )
+        .unwrap();
         save_generated_plan(&mut conn, pid, &plan).unwrap();
         let (count, status): (i64, String) = conn
-            .query_row("SELECT COUNT(*), MAX(status) FROM decisions WHERE project_id = ?1", [pid], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT COUNT(*), MAX(status) FROM decisions WHERE project_id = ?1",
+                [pid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!((count, status.as_str()), (1, "superseded"));
     }

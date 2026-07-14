@@ -31,7 +31,10 @@ pub fn profile_get(db: State<'_, Db>) -> Result<ProfileStatus, String> {
         files: [super::LEARNER_FILE, super::REVIEW_FILE]
             .into_iter()
             .map(|n| {
-                Ok(ProfileFile { name: n.to_string(), content: super::read_or_create(n)? })
+                Ok(ProfileFile {
+                    name: n.to_string(),
+                    content: super::read_or_create(n)?,
+                })
             })
             .collect::<Result<Vec<_>, String>>()?,
     })

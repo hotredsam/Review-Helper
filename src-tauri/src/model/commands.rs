@@ -64,7 +64,9 @@ pub fn claude_connect_terminal() -> Result<(), String> {
         .arg("-e")
         .arg("tell application \"Terminal\" to activate")
         .arg("-e")
-        .arg(format!("tell application \"Terminal\" to do script \"{escaped}\""))
+        .arg(format!(
+            "tell application \"Terminal\" to do script \"{escaped}\""
+        ))
         .spawn()
         .map_err(|e| format!("Couldn't open Terminal: {e}"))?;
     Ok(())
@@ -123,8 +125,7 @@ fn probe_claude(binary: &str) -> ModelStatus {
             ModelStatus {
                 provider: ProviderKind::Claude,
                 available,
-                version: available
-                    .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()),
+                version: available.then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()),
                 reason: (!available).then(|| classify_stderr(&stderr)),
                 command,
                 exit_code: out.status.code(),
@@ -165,7 +166,11 @@ mod tests {
         };
         let provider = provider_for(&config);
         let mut events = Vec::new();
-        provider.run(&ModelRequest::planning("hi"), &crate::model::CancelToken::new(), &mut |e| events.push(e));
+        provider.run(
+            &ModelRequest::planning("hi"),
+            &crate::model::CancelToken::new(),
+            &mut |e| events.push(e),
+        );
         assert_eq!(events.len(), 1);
         assert!(matches!(events[0], ModelEvent::Unavailable { .. }));
     }

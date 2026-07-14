@@ -36,12 +36,20 @@ fn valid_payload(kind: &str, payload: &str) -> bool {
         Some(o) => o,
         None => return false,
     };
-    let has = |k: &str| obj.get(k).and_then(Value::as_str).map(|s| !s.trim().is_empty()).unwrap_or(false);
+    let has = |k: &str| {
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    };
     // Per-field ceilings (chars). Complements the coarse MAX_PAYLOAD gate: a
     // single oversized field can sit under 10KB total yet still bloat the merge
     // prompt once re-injected, so cap each field at the persistence boundary.
     let within = |k: &str, max: usize| {
-        obj.get(k).and_then(Value::as_str).map(|s| s.chars().count() <= max).unwrap_or(true)
+        obj.get(k)
+            .and_then(Value::as_str)
+            .map(|s| s.chars().count() <= max)
+            .unwrap_or(true)
     };
     if !(within("topic", 200)
         && within("choice", 500)
@@ -59,7 +67,11 @@ fn valid_payload(kind: &str, payload: &str) -> bool {
         // pane must be a real stack pane (mirrors the schema CHECK + catalog).
         "stack" => {
             has("choice")
-                && obj.get("pane").and_then(Value::as_str).map(|p| crate::stack::PANES.contains(&p)).unwrap_or(false)
+                && obj
+                    .get("pane")
+                    .and_then(Value::as_str)
+                    .map(|p| crate::stack::PANES.contains(&p))
+                    .unwrap_or(false)
         }
         "answer" => has("question") && has("answer"),
         _ => false,
@@ -69,11 +81,18 @@ fn valid_payload(kind: &str, payload: &str) -> bool {
 /// Persist parsed suggestions as pending, atomically. Skips invalid kinds,
 /// oversized payloads, and payloads missing required fields. Returns the count
 /// added (only well-formed rows).
-pub fn save(conn: &mut Connection, project_id: i64, items: &[ParsedSuggestion]) -> Result<usize, String> {
+pub fn save(
+    conn: &mut Connection,
+    project_id: i64,
+    items: &[ParsedSuggestion],
+) -> Result<usize, String> {
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     let mut added = 0;
     for it in items {
-        if !is_valid_kind(&it.kind) || it.payload.len() > MAX_PAYLOAD || !valid_payload(&it.kind, &it.payload) {
+        if !is_valid_kind(&it.kind)
+            || it.payload.len() > MAX_PAYLOAD
+            || !valid_payload(&it.kind, &it.payload)
+        {
             continue;
         }
         tx.execute(
@@ -90,7 +109,11 @@ pub fn save(conn: &mut Connection, project_id: i64, items: &[ParsedSuggestion]) 
 use rusqlite::OptionalExtension;
 
 fn field(p: &Value, k: &str) -> String {
-    p.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    p.get(k)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 /// Write the record for one pending suggestion + mark it approved, within an
@@ -117,7 +140,12 @@ fn approve_in_tx(tx: &Connection, project_id: i64, suggestion_id: i64) -> Result
             tx.execute(
                 "INSERT INTO decisions (project_id, topic, choice, rationale, source_ref, status) \
                  VALUES (?1, ?2, ?3, ?4, 'chat', 'active')",
-                params![project_id, field(&p, "topic"), field(&p, "choice"), field(&p, "rationale")],
+                params![
+                    project_id,
+                    field(&p, "topic"),
+                    field(&p, "choice"),
+                    field(&p, "rationale")
+                ],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -134,7 +162,13 @@ fn approve_in_tx(tx: &Connection, project_id: i64, suggestion_id: i64) -> Result
             // Reuse the canonical path so an approved stack suggestion behaves
             // exactly like a direct selection: upsert + alternatives + a
             // (superseding) decision, tagged source_ref='chat'.
-            crate::stack::apply_one(tx, project_id, &field(&p, "pane"), &field(&p, "choice"), "chat")?;
+            crate::stack::apply_one(
+                tx,
+                project_id,
+                &field(&p, "pane"),
+                &field(&p, "choice"),
+                "chat",
+            )?;
         }
         "answer" => {
             // Record the question + a LINKED answer, so ProjectContext (which
@@ -222,7 +256,11 @@ fn payload_value(s: Option<String>) -> Value {
 }
 
 /// List a project's suggestions, optionally filtered by status, newest first.
-pub fn list(conn: &Connection, project_id: i64, status: Option<&str>) -> Result<Vec<Suggestion>, String> {
+pub fn list(
+    conn: &Connection,
+    project_id: i64,
+    status: Option<&str>,
+) -> Result<Vec<Suggestion>, String> {
     let row = |r: &rusqlite::Row| {
         Ok(Suggestion {
             id: r.get(0)?,
@@ -258,7 +296,8 @@ mod tests {
     }
 
     fn project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('S','new')", []).unwrap();
+        conn.execute("INSERT INTO projects (name, kind) VALUES ('S','new')", [])
+            .unwrap();
         conn.last_insert_rowid()
     }
 
@@ -267,9 +306,18 @@ mod tests {
         let mut conn = db();
         let pid = project(&conn);
         let items = vec![
-            ParsedSuggestion { kind: "decision".into(), payload: r#"{"topic":"DB","choice":"SQLite"}"#.into() },
-            ParsedSuggestion { kind: "feature".into(), payload: r#"{"title":"Export CSV"}"#.into() },
-            ParsedSuggestion { kind: "bogus".into(), payload: "{}".into() }, // skipped
+            ParsedSuggestion {
+                kind: "decision".into(),
+                payload: r#"{"topic":"DB","choice":"SQLite"}"#.into(),
+            },
+            ParsedSuggestion {
+                kind: "feature".into(),
+                payload: r#"{"title":"Export CSV"}"#.into(),
+            },
+            ParsedSuggestion {
+                kind: "bogus".into(),
+                payload: "{}".into(),
+            }, // skipped
         ];
         let added = save(&mut conn, pid, &items).unwrap();
         assert_eq!(added, 2, "invalid kind skipped");
@@ -288,13 +336,34 @@ mod tests {
         let pid = project(&conn);
         let oversized = format!(r#"{{"topic":"{}","choice":"x"}}"#, "y".repeat(MAX_PAYLOAD));
         let items = vec![
-            ParsedSuggestion { kind: "decision".into(), payload: r#"{"choice":"only"}"#.into() }, // no topic
-            ParsedSuggestion { kind: "feature".into(), payload: r#"{"detail":"no title"}"#.into() }, // no title
-            ParsedSuggestion { kind: "stack".into(), payload: r#"{"pane":"frontend"}"#.into() }, // no choice
-            ParsedSuggestion { kind: "stack".into(), payload: r#"{"pane":"nope","choice":"X"}"#.into() }, // invalid pane
-            ParsedSuggestion { kind: "decision".into(), payload: "{}".into() }, // empty object
-            ParsedSuggestion { kind: "decision".into(), payload: oversized }, // too big
-            ParsedSuggestion { kind: "feature".into(), payload: r#"{"title":"Good one"}"#.into() }, // valid
+            ParsedSuggestion {
+                kind: "decision".into(),
+                payload: r#"{"choice":"only"}"#.into(),
+            }, // no topic
+            ParsedSuggestion {
+                kind: "feature".into(),
+                payload: r#"{"detail":"no title"}"#.into(),
+            }, // no title
+            ParsedSuggestion {
+                kind: "stack".into(),
+                payload: r#"{"pane":"frontend"}"#.into(),
+            }, // no choice
+            ParsedSuggestion {
+                kind: "stack".into(),
+                payload: r#"{"pane":"nope","choice":"X"}"#.into(),
+            }, // invalid pane
+            ParsedSuggestion {
+                kind: "decision".into(),
+                payload: "{}".into(),
+            }, // empty object
+            ParsedSuggestion {
+                kind: "decision".into(),
+                payload: oversized,
+            }, // too big
+            ParsedSuggestion {
+                kind: "feature".into(),
+                payload: r#"{"title":"Good one"}"#.into(),
+            }, // valid
         ];
         let added = save(&mut conn, pid, &items).unwrap();
         assert_eq!(added, 1, "only the complete, bounded payload persists");
@@ -310,14 +379,23 @@ mod tests {
         // 1500-char per-field cap — must be rejected by the field check.
         let big = "z".repeat(9_000);
         let payload = format!(r#"{{"topic":"DB","choice":"SQLite","rationale":"{big}"}}"#);
-        assert!(payload.len() < MAX_PAYLOAD, "stays under the coarse payload gate");
+        assert!(
+            payload.len() < MAX_PAYLOAD,
+            "stays under the coarse payload gate"
+        );
         let added = save(
             &mut conn,
             pid,
-            &[ParsedSuggestion { kind: "decision".into(), payload }],
+            &[ParsedSuggestion {
+                kind: "decision".into(),
+                payload,
+            }],
         )
         .unwrap();
-        assert_eq!(added, 0, "oversized single field is rejected by the per-field cap");
+        assert_eq!(
+            added, 0,
+            "oversized single field is rejected by the per-field cap"
+        );
     }
 
     #[test]
@@ -328,16 +406,31 @@ mod tests {
             &mut conn,
             pid,
             &[
-                ParsedSuggestion { kind: "decision".into(), payload: r#"{"topic":"DB","choice":"SQLite"}"#.into() },
-                ParsedSuggestion { kind: "feature".into(), payload: r#"{"title":"Export"}"#.into() },
+                ParsedSuggestion {
+                    kind: "decision".into(),
+                    payload: r#"{"topic":"DB","choice":"SQLite"}"#.into(),
+                },
+                ParsedSuggestion {
+                    kind: "feature".into(),
+                    payload: r#"{"title":"Export"}"#.into(),
+                },
             ],
         )
         .unwrap();
-        let feat_id = list(&conn, pid, Some("pending")).unwrap().iter().find(|s| s.kind == "feature").unwrap().id;
+        let feat_id = list(&conn, pid, Some("pending"))
+            .unwrap()
+            .iter()
+            .find(|s| s.kind == "feature")
+            .unwrap()
+            .id;
         dismiss(&conn, pid, feat_id).unwrap();
 
         // None returns every status; the filtered forms partition them.
-        assert_eq!(list(&conn, pid, None).unwrap().len(), 2, "None returns all rows");
+        assert_eq!(
+            list(&conn, pid, None).unwrap().len(),
+            2,
+            "None returns all rows"
+        );
         assert_eq!(list(&conn, pid, Some("pending")).unwrap().len(), 1);
         assert_eq!(list(&conn, pid, Some("dismissed")).unwrap().len(), 1);
     }
@@ -354,10 +447,21 @@ mod tests {
         .unwrap();
         let sid = conn.last_insert_rowid();
 
-        assert!(approve(&mut conn, pid, sid).is_err(), "corrupt payload is rejected");
+        assert!(
+            approve(&mut conn, pid, sid).is_err(),
+            "corrupt payload is rejected"
+        );
         // Transaction rolled back: nothing written, suggestion still pending.
-        assert_eq!(count(&conn, "SELECT count(*) FROM decisions"), 0, "no blank decision written");
-        assert_eq!(list(&conn, pid, Some("pending")).unwrap().len(), 1, "still pending");
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM decisions"),
+            0,
+            "no blank decision written"
+        );
+        assert_eq!(
+            list(&conn, pid, Some("pending")).unwrap().len(),
+            1,
+            "still pending"
+        );
     }
 
     fn count(conn: &Connection, sql: &str) -> i64 {
@@ -372,26 +476,53 @@ mod tests {
             &mut conn,
             pid,
             &[
-                ParsedSuggestion { kind: "decision".into(), payload: r#"{"topic":"DB","choice":"SQLite","rationale":"local"}"#.into() },
-                ParsedSuggestion { kind: "feature".into(), payload: r#"{"title":"Export CSV","detail":"x"}"#.into() },
+                ParsedSuggestion {
+                    kind: "decision".into(),
+                    payload: r#"{"topic":"DB","choice":"SQLite","rationale":"local"}"#.into(),
+                },
+                ParsedSuggestion {
+                    kind: "feature".into(),
+                    payload: r#"{"title":"Export CSV","detail":"x"}"#.into(),
+                },
                 // choice must be a real catalog option for the pane.
-                ParsedSuggestion { kind: "stack".into(), payload: r#"{"pane":"frontend","choice":"React + Vite"}"#.into() },
+                ParsedSuggestion {
+                    kind: "stack".into(),
+                    payload: r#"{"pane":"frontend","choice":"React + Vite"}"#.into(),
+                },
             ],
         )
         .unwrap();
-        let ids: Vec<i64> = list(&conn, pid, Some("pending")).unwrap().iter().map(|s| s.id).collect();
+        let ids: Vec<i64> = list(&conn, pid, Some("pending"))
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect();
 
         // Approve the decision -> a decisions row, nothing else.
-        let decision_id = list(&conn, pid, Some("pending")).unwrap().iter().find(|s| s.kind == "decision").unwrap().id;
+        let decision_id = list(&conn, pid, Some("pending"))
+            .unwrap()
+            .iter()
+            .find(|s| s.kind == "decision")
+            .unwrap()
+            .id;
         approve(&mut conn, pid, decision_id).unwrap();
         assert_eq!(count(&conn, "SELECT count(*) FROM decisions"), 1);
         assert_eq!(count(&conn, "SELECT count(*) FROM features"), 0);
         assert_eq!(count(&conn, "SELECT count(*) FROM stack_selections"), 0);
 
         // Dismiss one (a feature) -> writes nothing; it's gone from pending.
-        let feat_id = list(&conn, pid, Some("pending")).unwrap().iter().find(|s| s.kind == "feature").unwrap().id;
+        let feat_id = list(&conn, pid, Some("pending"))
+            .unwrap()
+            .iter()
+            .find(|s| s.kind == "feature")
+            .unwrap()
+            .id;
         dismiss(&conn, pid, feat_id).unwrap();
-        assert_eq!(count(&conn, "SELECT count(*) FROM features"), 0, "dismiss writes nothing");
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM features"),
+            0,
+            "dismiss writes nothing"
+        );
 
         // Approve-all clears the rest of the queue (the stack one).
         let n = approve_all(&mut conn, pid).unwrap();
@@ -404,10 +535,17 @@ mod tests {
             1
         );
         let alts: String = conn
-            .query_row("SELECT alternatives FROM stack_selections WHERE pane='frontend'", [], |r| r.get(0))
+            .query_row(
+                "SELECT alternatives FROM stack_selections WHERE pane='frontend'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert!(!alts.is_empty(), "alternatives populated from the catalog");
-        assert!(list(&conn, pid, Some("pending")).unwrap().is_empty(), "queue cleared");
+        assert!(
+            list(&conn, pid, Some("pending")).unwrap().is_empty(),
+            "queue cleared"
+        );
 
         // re-approving a handled suggestion errors.
         assert!(approve(&mut conn, pid, ids[0]).is_err());
@@ -420,14 +558,19 @@ mod tests {
         save(
             &mut conn,
             pid,
-            &[ParsedSuggestion { kind: "answer".into(), payload: r#"{"question":"Who is it for?","answer":"Solo builders."}"#.into() }],
+            &[ParsedSuggestion {
+                kind: "answer".into(),
+                payload: r#"{"question":"Who is it for?","answer":"Solo builders."}"#.into(),
+            }],
         )
         .unwrap();
         let sid = list(&conn, pid, Some("pending")).unwrap()[0].id;
         approve(&mut conn, pid, sid).unwrap();
         let ctx = crate::context::ProjectContext::assemble(&conn, pid).unwrap();
         assert!(
-            ctx.answers.iter().any(|a| a.question == "Who is it for?" && a.answer == "Solo builders."),
+            ctx.answers
+                .iter()
+                .any(|a| a.question == "Who is it for?" && a.answer == "Solo builders."),
             "approved answer is question-linked and surfaced in the model context"
         );
     }
@@ -442,14 +585,31 @@ mod tests {
             &mut conn,
             pid,
             &[
-                ParsedSuggestion { kind: "feature".into(), payload: r#"{"title":"OK feature"}"#.into() },
-                ParsedSuggestion { kind: "stack".into(), payload: r#"{"pane":"frontend","choice":"NotInCatalog"}"#.into() },
+                ParsedSuggestion {
+                    kind: "feature".into(),
+                    payload: r#"{"title":"OK feature"}"#.into(),
+                },
+                ParsedSuggestion {
+                    kind: "stack".into(),
+                    payload: r#"{"pane":"frontend","choice":"NotInCatalog"}"#.into(),
+                },
             ],
         )
         .unwrap();
-        assert!(approve_all(&mut conn, pid).is_err(), "the bad stack choice fails the batch");
+        assert!(
+            approve_all(&mut conn, pid).is_err(),
+            "the bad stack choice fails the batch"
+        );
         // Atomic: the valid feature was NOT committed, nothing approved.
-        assert_eq!(count(&conn, "SELECT count(*) FROM features"), 0, "rolled back");
-        assert_eq!(list(&conn, pid, Some("pending")).unwrap().len(), 2, "both still pending");
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM features"),
+            0,
+            "rolled back"
+        );
+        assert_eq!(
+            list(&conn, pid, Some("pending")).unwrap().len(),
+            2,
+            "both still pending"
+        );
     }
 }

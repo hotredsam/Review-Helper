@@ -294,7 +294,11 @@ impl ModelProvider for ClaudeCodeProvider {
 /// `Unavailable` event describing why not.
 pub fn check_available(binary: &str) -> Result<String, ModelEvent> {
     let resolved = resolve_binary(binary);
-    match Command::new(&resolved).env("PATH", augmented_path()).arg("--version").output() {
+    match Command::new(&resolved)
+        .env("PATH", augmented_path())
+        .arg("--version")
+        .output()
+    {
         Ok(out) if out.status.success() => {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         }
@@ -319,7 +323,10 @@ fn parse_line(line: &str) -> Option<ModelEvent> {
     match v.get("type")?.as_str()? {
         "system" if v.get("subtype").and_then(Value::as_str) == Some("init") => {
             Some(ModelEvent::Started {
-                session_id: v.get("session_id").and_then(Value::as_str).map(String::from),
+                session_id: v
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .map(String::from),
                 model: v.get("model").and_then(Value::as_str).map(String::from),
             })
         }
@@ -354,7 +361,10 @@ fn parse_line(line: &str) -> Option<ModelEvent> {
 }
 
 fn classify_result(v: &Value) -> ModelEvent {
-    let session_id = v.get("session_id").and_then(Value::as_str).map(String::from);
+    let session_id = v
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(String::from);
     let is_error = v.get("is_error").and_then(Value::as_bool).unwrap_or(false);
     let success = v.get("subtype").and_then(Value::as_str) == Some("success");
     if success && !is_error {
@@ -385,7 +395,11 @@ pub(crate) fn classify_stderr(detail: &str) -> UnavailableReason {
     let d = detail.to_lowercase();
     if d.contains("not found") || d.contains("no such file") {
         UnavailableReason::NotInstalled
-    } else if d.contains("auth") || d.contains("log in") || d.contains("login") || d.contains("unauthorized") {
+    } else if d.contains("auth")
+        || d.contains("log in")
+        || d.contains("login")
+        || d.contains("unauthorized")
+    {
         UnavailableReason::NotAuthenticated
     } else if d.contains("credit") || d.contains("quota") || d.contains("rate limit") {
         UnavailableReason::CreditExhausted
@@ -400,7 +414,8 @@ mod tests {
 
     #[test]
     fn parses_init_into_started() {
-        let line = r#"{"type":"system","subtype":"init","session_id":"abc","model":"claude-opus-4-8"}"#;
+        let line =
+            r#"{"type":"system","subtype":"init","session_id":"abc","model":"claude-opus-4-8"}"#;
         match parse_line(line).unwrap() {
             ModelEvent::Started { session_id, model } => {
                 assert_eq!(session_id.as_deref(), Some("abc"));
@@ -421,10 +436,13 @@ mod tests {
 
     #[test]
     fn parses_tool_use_from_assistant() {
-        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#;
+        let line =
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#;
         assert_eq!(
             parse_line(line).unwrap(),
-            ModelEvent::ToolUse { name: "Read".into() }
+            ModelEvent::ToolUse {
+                name: "Read".into()
+            }
         );
     }
 
@@ -463,7 +481,9 @@ mod tests {
         let line = r#"{"type":"result","subtype":"error","is_error":true,"result":"boom"}"#;
         assert_eq!(
             parse_line(line).unwrap(),
-            ModelEvent::Failed { detail: "boom".into() }
+            ModelEvent::Failed {
+                detail: "boom".into()
+            }
         );
     }
 
@@ -475,12 +495,18 @@ mod tests {
 
     #[test]
     fn classify_stderr_detects_reasons() {
-        assert_eq!(classify_stderr("command not found"), UnavailableReason::NotInstalled);
+        assert_eq!(
+            classify_stderr("command not found"),
+            UnavailableReason::NotInstalled
+        );
         assert_eq!(
             classify_stderr("Authentication failed, please log in"),
             UnavailableReason::NotAuthenticated
         );
-        assert_eq!(classify_stderr("you are rate limited"), UnavailableReason::CreditExhausted);
+        assert_eq!(
+            classify_stderr("you are rate limited"),
+            UnavailableReason::CreditExhausted
+        );
         assert_eq!(classify_stderr("weird thing"), UnavailableReason::Unknown);
     }
 
@@ -504,7 +530,11 @@ mod tests {
     fn not_installed_binary_yields_unavailable() {
         let provider = ClaudeCodeProvider::with_binary("definitely-not-a-real-binary-xyz");
         let mut events = Vec::new();
-        provider.run(&ModelRequest::planning("hi"), &CancelToken::new(), &mut |e| events.push(e));
+        provider.run(
+            &ModelRequest::planning("hi"),
+            &CancelToken::new(),
+            &mut |e| events.push(e),
+        );
         assert_eq!(events.len(), 1);
         assert!(matches!(
             events[0],
@@ -530,7 +560,9 @@ mod tests {
             "first event should be Started: {events:?}"
         );
         assert!(
-            events.iter().any(|e| matches!(e, ModelEvent::AssistantText { .. })),
+            events
+                .iter()
+                .any(|e| matches!(e, ModelEvent::AssistantText { .. })),
             "should stream some text: {events:?}"
         );
         let session = match events.last() {
@@ -567,12 +599,21 @@ mod tests {
     #[test]
     fn hung_child_is_killed_at_the_timeout() {
         let script = stub_script("hang-timeout.sh", "sleep 30\n");
-        let provider =
-            ClaudeCodeProvider::with_binary_and_timeout(script.to_str().unwrap(), Duration::from_millis(300));
+        let provider = ClaudeCodeProvider::with_binary_and_timeout(
+            script.to_str().unwrap(),
+            Duration::from_millis(300),
+        );
         let start = Instant::now();
         let mut events = Vec::new();
-        provider.run(&ModelRequest::planning("hi"), &CancelToken::new(), &mut |e| events.push(e));
-        assert!(start.elapsed() < Duration::from_secs(5), "must not wait out the child");
+        provider.run(
+            &ModelRequest::planning("hi"),
+            &CancelToken::new(),
+            &mut |e| events.push(e),
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "must not wait out the child"
+        );
         assert!(
             matches!(events.last(), Some(ModelEvent::Failed { detail }) if detail.contains("Timed out")),
             "expected a timeout failure, got {events:?}"
@@ -582,8 +623,10 @@ mod tests {
     #[test]
     fn cancel_kills_the_child_and_emits_stopped() {
         let script = stub_script("hang-cancel.sh", "sleep 30\n");
-        let provider =
-            ClaudeCodeProvider::with_binary_and_timeout(script.to_str().unwrap(), Duration::from_secs(60));
+        let provider = ClaudeCodeProvider::with_binary_and_timeout(
+            script.to_str().unwrap(),
+            Duration::from_secs(60),
+        );
         let cancel = CancelToken::new();
         let trigger = cancel.clone();
         std::thread::spawn(move || {
@@ -592,8 +635,13 @@ mod tests {
         });
         let start = Instant::now();
         let mut events = Vec::new();
-        provider.run(&ModelRequest::planning("hi"), &cancel, &mut |e| events.push(e));
-        assert!(start.elapsed() < Duration::from_secs(5), "cancel must not wait out the child");
+        provider.run(&ModelRequest::planning("hi"), &cancel, &mut |e| {
+            events.push(e)
+        });
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "cancel must not wait out the child"
+        );
         assert_eq!(events.last(), Some(&ModelEvent::Stopped), "got {events:?}");
     }
 
@@ -607,10 +655,16 @@ mod tests {
             "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"session_id\":\"s\"}'\n"
         );
         let script = stub_script("chatty-stderr.sh", body);
-        let provider =
-            ClaudeCodeProvider::with_binary_and_timeout(script.to_str().unwrap(), Duration::from_secs(30));
+        let provider = ClaudeCodeProvider::with_binary_and_timeout(
+            script.to_str().unwrap(),
+            Duration::from_secs(30),
+        );
         let mut events = Vec::new();
-        provider.run(&ModelRequest::planning("hi"), &CancelToken::new(), &mut |e| events.push(e));
+        provider.run(
+            &ModelRequest::planning("hi"),
+            &CancelToken::new(),
+            &mut |e| events.push(e),
+        );
         assert!(
             matches!(events.last(), Some(ModelEvent::Completed { .. })),
             "expected completion despite stderr flood, got {events:?}"

@@ -15,8 +15,12 @@ use crate::model::{ModelEvent, ModelProvider, ModelRequest};
 
 /// Parse `TEST_GITHUB_OWNER` + `TEST_GITHUB_REPOS`. Returns None (skip) if unset.
 fn repos_from_env() -> Option<(String, Vec<(String, String)>)> {
-    let owner = std::env::var("TEST_GITHUB_OWNER").ok().filter(|s| !s.trim().is_empty())?;
-    let spec = std::env::var("TEST_GITHUB_REPOS").ok().filter(|s| !s.trim().is_empty())?;
+    let owner = std::env::var("TEST_GITHUB_OWNER")
+        .ok()
+        .filter(|s| !s.trim().is_empty())?;
+    let spec = std::env::var("TEST_GITHUB_REPOS")
+        .ok()
+        .filter(|s| !s.trim().is_empty())?;
     let repos = spec
         .split(',')
         .map(str::trim)
@@ -40,13 +44,17 @@ fn gh_token() -> String {
 fn run_model(req: &ModelRequest) -> Option<String> {
     let mut text = None;
     let mut failure: Option<String> = None;
-    ClaudeCodeProvider::new().run(req, &crate::model::CancelToken::new(), &mut |e: ModelEvent| match e {
-        ModelEvent::Completed { text: t, .. } => text = Some(t),
-        ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
-            failure = Some(detail)
-        }
-        _ => {}
-    });
+    ClaudeCodeProvider::new().run(
+        req,
+        &crate::model::CancelToken::new(),
+        &mut |e: ModelEvent| match e {
+            ModelEvent::Completed { text: t, .. } => text = Some(t),
+            ModelEvent::Unavailable { detail, .. } | ModelEvent::Failed { detail } => {
+                failure = Some(detail)
+            }
+            _ => {}
+        },
+    );
     if let Some(detail) = failure {
         eprintln!("  model FAILED: {detail}"); // surface offline/credit/errored runs
     }
@@ -64,8 +72,9 @@ fn seed_recent_repos() {
     };
 
     let home = std::env::var("HOME").unwrap();
-    let data_dir =
-        std::path::PathBuf::from(format!("{home}/Library/Application Support/com.reviewhelper.app"));
+    let data_dir = std::path::PathBuf::from(format!(
+        "{home}/Library/Application Support/com.reviewhelper.app"
+    ));
     std::fs::create_dir_all(&data_dir).unwrap();
     let mut conn = Connection::open(data_dir.join("review-helper.db")).unwrap();
     crate::db::init_connection(&conn).unwrap();
@@ -88,15 +97,23 @@ fn seed_recent_repos() {
         let pid = match existing {
             Some(id) => id,
             None => {
-                crate::projects::insert_attached(&conn, name, "imported", Some(&clone_url), Some(branch))
-                    .unwrap()
-                    .id
+                crate::projects::insert_attached(
+                    &conn,
+                    name,
+                    "imported",
+                    Some(&clone_url),
+                    Some(branch),
+                )
+                .unwrap()
+                .id
             }
         };
 
         // Shallow clone into the app cache (token via askpass, never in argv/config).
         let dest = data_dir.join("clones").join(pid.to_string());
-        if let Err(e) = crate::github::clone::clone_or_refresh(&data_dir, &clone_url, &dest, branch, &token) {
+        if let Err(e) =
+            crate::github::clone::clone_or_refresh(&data_dir, &clone_url, &dest, branch, &token)
+        {
             eprintln!("  clone FAILED: {e}");
             continue;
         }
@@ -147,7 +164,8 @@ fn seed_recent_repos() {
                 match run_model(&areq).and_then(|t| crate::assess::parse_assessment(&t).ok()) {
                     Some(a) => {
                         crate::assess::save_assessment(&conn, pid, &a).unwrap();
-                        let overall = crate::assess::overall_score(&a, "dimensions_overall", "dimensions");
+                        let overall =
+                            crate::assess::overall_score(&a, "dimensions_overall", "dimensions");
                         eprintln!("  assessment: overall {overall}");
                     }
                     None => eprintln!("  assessment: FAILED"),

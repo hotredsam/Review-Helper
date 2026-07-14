@@ -20,11 +20,22 @@ pub fn feature_add(
     source: Option<String>,
 ) -> Result<Feature, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    add(&conn, project_id, &title, detail.as_deref().unwrap_or(""), source.as_deref().unwrap_or("text"))
+    add(
+        &conn,
+        project_id,
+        &title,
+        detail.as_deref().unwrap_or(""),
+        source.as_deref().unwrap_or("text"),
+    )
 }
 
 #[tauri::command]
-pub fn feature_set_status(db: State<'_, Db>, project_id: i64, feature_id: i64, status: String) -> Result<(), String> {
+pub fn feature_set_status(
+    db: State<'_, Db>,
+    project_id: i64,
+    feature_id: i64,
+    status: String,
+) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     set_status(&conn, project_id, feature_id, &status)
 }
@@ -34,5 +45,3 @@ pub fn features_pending_count(db: State<'_, Db>, project_id: i64) -> Result<i64,
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     pending_count(&conn, project_id)
 }
-
-

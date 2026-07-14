@@ -25,7 +25,8 @@ pub mod reflect;
 pub const LEARNER_FILE: &str = "learner-profile.md";
 pub const REVIEW_FILE: &str = "review-preferences.md";
 
-const FACTS_START: &str = "<!-- rh:facts:start (auto — regenerated from measurements; edits here are overwritten) -->";
+const FACTS_START: &str =
+    "<!-- rh:facts:start (auto — regenerated from measurements; edits here are overwritten) -->";
 const FACTS_END: &str = "<!-- rh:facts:end -->";
 const OBS_START: &str = "<!-- rh:observations:start (auto — model-written, evidence-cited; edit below in Your notes instead) -->";
 const OBS_END: &str = "<!-- rh:observations:end -->";
@@ -69,7 +70,13 @@ pub fn set_enabled(conn: &Connection, on: bool) -> Result<(), String> {
 
 /// Record one behavioral signal. `payload` is a SMALL json of numbers/labels —
 /// never raw study content or repo text (asserted by tests).
-pub fn record(conn: &Connection, kind: &str, subject_id: Option<i64>, project_id: Option<i64>, payload: &serde_json::Value) {
+pub fn record(
+    conn: &Connection,
+    kind: &str,
+    subject_id: Option<i64>,
+    project_id: Option<i64>,
+    payload: &serde_json::Value,
+) {
     if !enabled(conn) {
         return;
     }
@@ -80,7 +87,12 @@ pub fn record(conn: &Connection, kind: &str, subject_id: Option<i64>, project_id
 }
 
 fn meta_get(conn: &Connection, key: &str) -> Option<String> {
-    conn.query_row("SELECT value FROM profile_meta WHERE key = ?1", [key], |r| r.get(0)).ok()
+    conn.query_row(
+        "SELECT value FROM profile_meta WHERE key = ?1",
+        [key],
+        |r| r.get(0),
+    )
+    .ok()
 }
 
 fn meta_set(conn: &Connection, key: &str, value: &str) {
@@ -156,7 +168,10 @@ fn learner_facts_md(f: &Facts) -> String {
         s.push_str(&format!(" ({l}% lapses — Again/Hard)"));
     }
     s.push('\n');
-    s.push_str(&format!("- Tutor turns: {}; explanation re-asks: {}\n", f.tutor_turns, f.explain_reasks));
+    s.push_str(&format!(
+        "- Tutor turns: {}; explanation re-asks: {}\n",
+        f.tutor_turns, f.explain_reasks
+    ));
     s
 }
 
@@ -169,7 +184,16 @@ fn review_facts_md(f: &Facts) -> String {
     s.push('\n');
     s.push_str(&format!("- Grill answers: {}", f.grill_answers));
     if let Some(c) = f.grill_avg_answer_chars {
-        s.push_str(&format!(" (avg {c} chars — {})", if c < 80 { "terse" } else if c < 300 { "moderate" } else { "detailed" }));
+        s.push_str(&format!(
+            " (avg {c} chars — {})",
+            if c < 80 {
+                "terse"
+            } else if c < 300 {
+                "moderate"
+            } else {
+                "detailed"
+            }
+        ));
     }
     s.push('\n');
     s.push_str(&format!("- Assessments run: {}\n", f.assess_runs));
@@ -213,7 +237,12 @@ fn replace_between(content: &str, start: &str, end: &str, new_inner: &str) -> Op
     if e < s {
         return None;
     }
-    Some(format!("{}\n{}\n{}", &content[..s], new_inner.trim(), &content[e..]))
+    Some(format!(
+        "{}\n{}\n{}",
+        &content[..s],
+        new_inner.trim(),
+        &content[e..]
+    ))
 }
 
 fn section(content: &str, start: &str, end: &str) -> Option<String> {
@@ -226,10 +255,15 @@ fn section(content: &str, start: &str, end: &str) -> Option<String> {
 /// regions; creates the file if missing.
 pub fn write_facts(conn: &Connection, name: &str) -> Result<(), String> {
     let f = facts(conn);
-    let md = if name == LEARNER_FILE { learner_facts_md(&f) } else { review_facts_md(&f) };
+    let md = if name == LEARNER_FILE {
+        learner_facts_md(&f)
+    } else {
+        review_facts_md(&f)
+    };
     let content = read_or_create(name)?;
-    let updated = replace_between(&content, FACTS_START, FACTS_END, &md)
-        .ok_or("Profile file is missing its Facts markers — fix it in Settings or reset the file.")?;
+    let updated = replace_between(&content, FACTS_START, FACTS_END, &md).ok_or(
+        "Profile file is missing its Facts markers — fix it in Settings or reset the file.",
+    )?;
     let path = file_path(name).ok_or("Profile dir not initialized.")?;
     std::fs::write(path, updated).map_err(|e| e.to_string())
 }
@@ -240,10 +274,14 @@ pub fn write_facts(conn: &Connection, name: &str) -> Result<(), String> {
 pub fn write_observations(name: &str, new_obs: &str) -> Result<(), String> {
     let new_obs = new_obs.trim();
     if new_obs.chars().count() > OBSERVATIONS_CAP {
-        return Err(format!("Observations over the {OBSERVATIONS_CAP}-char cap — keeping the previous version."));
+        return Err(format!(
+            "Observations over the {OBSERVATIONS_CAP}-char cap — keeping the previous version."
+        ));
     }
     if new_obs.contains("<!-- rh:") || new_obs.contains(NOTES_HEADER) {
-        return Err("Observations tried to escape its region — keeping the previous version.".into());
+        return Err(
+            "Observations tried to escape its region — keeping the previous version.".into(),
+        );
     }
     let content = read_or_create(name)?;
     let before_notes = content.find(NOTES_HEADER);
@@ -274,7 +312,9 @@ pub fn reset_auto_sections(name: &str) -> Result<(), String> {
 /// Save the user's notes region (everything after the notes header).
 pub fn save_notes(name: &str, notes: &str) -> Result<(), String> {
     let content = read_or_create(name)?;
-    let idx = content.find(NOTES_HEADER).ok_or("Missing the notes header.")?;
+    let idx = content
+        .find(NOTES_HEADER)
+        .ok_or("Missing the notes header.")?;
     let updated = format!("{}{}\n\n{}\n", &content[..idx], NOTES_HEADER, notes.trim());
     let path = file_path(name).ok_or("Profile dir not initialized.")?;
     std::fs::write(path, updated).map_err(|e| e.to_string())
@@ -297,7 +337,11 @@ pub fn excerpt(conn: &Connection, name: &str) -> String {
     if facts.contains("no measurements yet") && obs.contains("nothing observed yet") {
         return String::new(); // no invented signals
     }
-    let label = if name == LEARNER_FILE { "How this learner learns (measured)" } else { "How this user likes reviews (measured)" };
+    let label = if name == LEARNER_FILE {
+        "How this learner learns (measured)"
+    } else {
+        "How this user likes reviews (measured)"
+    };
     let mut out = format!("\n\n## {label}\n{facts}\n{obs}");
     if out.chars().count() > EXCERPT_CAP {
         out = out.chars().take(EXCERPT_CAP).collect();
@@ -307,12 +351,23 @@ pub fn excerpt(conn: &Connection, name: &str) -> String {
 
 /// Events newer than the last reflection.
 pub fn unreflected_count(conn: &Connection) -> i64 {
-    let last: i64 = meta_get(conn, "last_reflected_event_id").and_then(|v| v.parse().ok()).unwrap_or(0);
-    conn.query_row("SELECT COUNT(*) FROM profile_events WHERE id > ?1", [last], |r| r.get(0)).unwrap_or(0)
+    let last: i64 = meta_get(conn, "last_reflected_event_id")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    conn.query_row(
+        "SELECT COUNT(*) FROM profile_events WHERE id > ?1",
+        [last],
+        |r| r.get(0),
+    )
+    .unwrap_or(0)
 }
 
 pub fn mark_reflected(conn: &Connection) {
-    let max: i64 = conn.query_row("SELECT COALESCE(MAX(id),0) FROM profile_events", [], |r| r.get(0)).unwrap_or(0);
+    let max: i64 = conn
+        .query_row("SELECT COALESCE(MAX(id),0) FROM profile_events", [], |r| {
+            r.get(0)
+        })
+        .unwrap_or(0);
     meta_set(conn, "last_reflected_event_id", &max.to_string());
 }
 
@@ -347,7 +402,11 @@ mod tests {
     use crate::db::init_connection;
 
     fn setup() -> Connection {
-        let dir = std::env::temp_dir().join(format!("rh-profile-{}-{}", std::process::id(), rand_suffix()));
+        let dir = std::env::temp_dir().join(format!(
+            "rh-profile-{}-{}",
+            std::process::id(),
+            rand_suffix()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let _ = PROFILE_DIR.set(dir); // first test wins; fine for this suite
         let conn = Connection::open_in_memory().unwrap();
@@ -357,14 +416,23 @@ mod tests {
 
     fn rand_suffix() -> u64 {
         use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().subsec_nanos() as u64
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos() as u64
     }
 
     #[test]
     fn records_and_aggregates_quiz_signals() {
         let conn = setup();
         for i in 0..4 {
-            record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": i % 2 == 0, "latency_ms": 5000}));
+            record(
+                &conn,
+                "quiz_answer",
+                Some(1),
+                None,
+                &serde_json::json!({"correct": i % 2 == 0, "latency_ms": 5000}),
+            );
         }
         let f = facts(&conn);
         assert_eq!(f.quiz_attempts, 4);
@@ -376,7 +444,13 @@ mod tests {
     fn toggle_off_stops_event_writes() {
         let conn = setup();
         set_enabled(&conn, false).unwrap();
-        record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": true}));
+        record(
+            &conn,
+            "quiz_answer",
+            Some(1),
+            None,
+            &serde_json::json!({"correct": true}),
+        );
         assert_eq!(facts(&conn).quiz_attempts, 0);
         set_enabled(&conn, true).unwrap();
     }
@@ -389,9 +463,19 @@ mod tests {
         std::fs::write(&path, skeleton("T", "i")).unwrap();
         save_notes(name, "MY PRECIOUS NOTE — do not touch").unwrap();
         for i in 0..100 {
-            record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": true, "latency_ms": 1}));
-            write_facts(&conn, name).unwrap_or_else(|_| ());
-            write_observations(name, &format!("- prefers worked examples (evidence: round {i})")).unwrap();
+            record(
+                &conn,
+                "quiz_answer",
+                Some(1),
+                None,
+                &serde_json::json!({"correct": true, "latency_ms": 1}),
+            );
+            write_facts(&conn, name).unwrap_or(());
+            write_observations(
+                name,
+                &format!("- prefers worked examples (evidence: round {i})"),
+            )
+            .unwrap();
         }
         let final_content = std::fs::read_to_string(&path).unwrap();
         assert!(final_content.contains("MY PRECIOUS NOTE — do not touch"));
@@ -408,7 +492,10 @@ mod tests {
         assert!(write_observations(name, &big).is_err());
         assert!(write_observations(name, "## Your notes (never auto-edited)\nhijack").is_err());
         let content = std::fs::read_to_string(file_path(name).unwrap()).unwrap();
-        assert!(content.contains("fine"), "previous version kept on rejection");
+        assert!(
+            content.contains("fine"),
+            "previous version kept on rejection"
+        );
     }
 
     #[test]
@@ -418,9 +505,17 @@ mod tests {
         std::fs::write(file_path(name).unwrap(), skeleton("T", "i")).unwrap();
         // No measurements yet → no invented signals.
         let raw = std::fs::read_to_string(file_path(name).unwrap()).unwrap();
-        assert!(section(&raw, FACTS_START, FACTS_END).unwrap().contains("no measurements yet"));
+        assert!(section(&raw, FACTS_START, FACTS_END)
+            .unwrap()
+            .contains("no measurements yet"));
 
-        record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": true, "latency_ms": 1}));
+        record(
+            &conn,
+            "quiz_answer",
+            Some(1),
+            None,
+            &serde_json::json!({"correct": true, "latency_ms": 1}),
+        );
         write_facts(&conn, name).unwrap();
         write_observations(name, "- short observation (evidence: 1/1)").unwrap();
         let ex = excerpt(&conn, name);
@@ -433,7 +528,13 @@ mod tests {
         // The privacy audit: facts/evidence are numbers + labels; a payload is
         // small json, and nothing pipes source_text into record().
         let conn = setup();
-        record(&conn, "quiz_answer", Some(1), None, &serde_json::json!({"correct": true, "latency_ms": 9}));
+        record(
+            &conn,
+            "quiz_answer",
+            Some(1),
+            None,
+            &serde_json::json!({"correct": true, "latency_ms": 9}),
+        );
         let name = "test-privacy.md";
         std::fs::write(file_path(name).unwrap(), skeleton("T", "i")).unwrap();
         write_facts(&conn, name).unwrap();

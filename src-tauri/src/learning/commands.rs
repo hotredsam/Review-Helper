@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::State;
 
+use super::embed::{Embedder, OllamaEmbedder};
 use super::intake::{self, IntakeItem};
 use super::materials::{self, Flashcard, QuizQuestion};
 use super::profile::{self, ProfileSnapshot};
 use super::propose::{self, ProposedModule};
+use super::retrieve;
 use super::store::{self, Subject, SubjectDetail};
 use super::tutor::{self, TutorMsg};
-use super::embed::{Embedder, OllamaEmbedder};
-use super::retrieve;
 use super::{mastery, schedule};
 use crate::db::Db;
 use crate::model::commands::provider_for;
@@ -72,7 +72,9 @@ pub async fn subject_create(
         return Err("Give the subject a name.".into());
     }
     if title.chars().count() > MAX_TITLE_CHARS {
-        return Err(format!("Title is too long (max {MAX_TITLE_CHARS} characters)."));
+        return Err(format!(
+            "Title is too long (max {MAX_TITLE_CHARS} characters)."
+        ));
     }
     if source_kind != "describe" && source_kind != "upload" {
         return Err("Unknown subject source.".into());
@@ -164,7 +166,11 @@ pub async fn learning_intake(
 
 /// Save (or clear) the answer to one intake question.
 #[tauri::command]
-pub fn learning_intake_answer(db: State<'_, Db>, intake_id: i64, answer: String) -> Result<(), String> {
+pub fn learning_intake_answer(
+    db: State<'_, Db>,
+    intake_id: i64,
+    answer: String,
+) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     intake::set_answer(&conn, intake_id, &answer)
 }
@@ -218,7 +224,14 @@ pub async fn learning_propose(
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         crate::profile::excerpt(&conn, crate::profile::LEARNER_FILE)
     };
-    let modules = propose::fetch_modules(provider.as_ref(), &subject, &intake, &learner, &token, emit_progress); // model call, no DB lock
+    let modules = propose::fetch_modules(
+        provider.as_ref(),
+        &subject,
+        &intake,
+        &learner,
+        &token,
+        emit_progress,
+    ); // model call, no DB lock
     crate::model::registry::finish(&run_key);
     let modules = modules?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
@@ -234,7 +247,11 @@ pub fn learning_modules(db: State<'_, Db>, subject_id: i64) -> Result<Vec<Propos
 }
 
 #[tauri::command]
-pub fn learning_module_set_included(db: State<'_, Db>, module_id: i64, included: bool) -> Result<(), String> {
+pub fn learning_module_set_included(
+    db: State<'_, Db>,
+    module_id: i64,
+    included: bool,
+) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     propose::set_included(&conn, module_id, included)
 }
@@ -251,7 +268,10 @@ pub fn learning_confirm_plan(db: State<'_, Db>, subject_id: i64) -> Result<(), S
 }
 
 /// Load a module's subject + identity for generation (under a short lock).
-fn module_grounding(db: &State<'_, Db>, module_id: i64) -> Result<(SubjectDetail, materials::ModuleRow), String> {
+fn module_grounding(
+    db: &State<'_, Db>,
+    module_id: i64,
+) -> Result<(SubjectDetail, materials::ModuleRow), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let m = materials::module_row(&conn, module_id)?;
     let subject = store::get_subject(&conn, m.subject_id)?.ok_or("Subject not found.")?;
@@ -261,7 +281,11 @@ fn module_grounding(db: &State<'_, Db>, module_id: i64) -> Result<(SubjectDetail
 /// A module's notes, generated + cached on first open. Same lock discipline as
 /// the other generators (cache + per-module gate + lock-free model call + save).
 #[tauri::command]
-pub async fn learning_notes(db: State<'_, Db>, gate: State<'_, LearningGate>, module_id: i64) -> Result<String, String> {
+pub async fn learning_notes(
+    db: State<'_, Db>,
+    gate: State<'_, LearningGate>,
+    module_id: i64,
+) -> Result<String, String> {
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         if let Some(body) = materials::notes_get(&conn, module_id)? {
@@ -301,7 +325,11 @@ pub async fn learning_notes(db: State<'_, Db>, gate: State<'_, LearningGate>, mo
 
 /// A module's flashcards, generated + cached on first open.
 #[tauri::command]
-pub async fn learning_flashcards(db: State<'_, Db>, gate: State<'_, LearningGate>, module_id: i64) -> Result<Vec<Flashcard>, String> {
+pub async fn learning_flashcards(
+    db: State<'_, Db>,
+    gate: State<'_, LearningGate>,
+    module_id: i64,
+) -> Result<Vec<Flashcard>, String> {
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let existing = materials::flashcards_list(&conn, module_id)?;
@@ -333,14 +361,24 @@ pub async fn learning_flashcards(db: State<'_, Db>, gate: State<'_, LearningGate
     crate::model::registry::finish(&run_key);
     let cards = cards?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    materials::flashcards_save(&conn, module_id, m.subject_id, m.skill.as_deref().unwrap_or(""), &cards)?;
+    materials::flashcards_save(
+        &conn,
+        module_id,
+        m.subject_id,
+        m.skill.as_deref().unwrap_or(""),
+        &cards,
+    )?;
     materials::set_module_status(&conn, module_id, "ready")?;
     materials::flashcards_list(&conn, module_id)
 }
 
 /// A module's quiz questions, generated + cached on first open.
 #[tauri::command]
-pub async fn learning_quiz(db: State<'_, Db>, gate: State<'_, LearningGate>, module_id: i64) -> Result<Vec<QuizQuestion>, String> {
+pub async fn learning_quiz(
+    db: State<'_, Db>,
+    gate: State<'_, LearningGate>,
+    module_id: i64,
+) -> Result<Vec<QuizQuestion>, String> {
     {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let existing = materials::quiz_list(&conn, module_id)?;
@@ -372,7 +410,13 @@ pub async fn learning_quiz(db: State<'_, Db>, gate: State<'_, LearningGate>, mod
     crate::model::registry::finish(&run_key);
     let questions = questions?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    materials::quiz_save(&conn, module_id, m.subject_id, m.skill.as_deref().unwrap_or(""), &questions)?;
+    materials::quiz_save(
+        &conn,
+        module_id,
+        m.subject_id,
+        m.skill.as_deref().unwrap_or(""),
+        &questions,
+    )?;
     materials::set_module_status(&conn, module_id, "ready")?;
     materials::quiz_list(&conn, module_id)
 }
@@ -380,7 +424,10 @@ pub async fn learning_quiz(db: State<'_, Db>, gate: State<'_, LearningGate>, mod
 /// The study queue for a module: due cards first, then new cards up to the
 /// session cap, plus the next future due date for the empty state.
 #[tauri::command]
-pub fn learning_flashcards_queue(db: State<'_, Db>, module_id: i64) -> Result<materials::StudyQueue, String> {
+pub fn learning_flashcards_queue(
+    db: State<'_, Db>,
+    module_id: i64,
+) -> Result<materials::StudyQueue, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     materials::flashcards_queue(&conn, module_id)
 }
@@ -390,7 +437,11 @@ pub fn learning_flashcards_queue(db: State<'_, Db>, module_id: i64) -> Result<ma
 /// Grade a flashcard (1=Again…4=Easy): advances its FSRS schedule, nudges the
 /// skill's mastery, and records the review. Returns the next due date (RFC3339).
 #[tauri::command]
-pub fn learning_flashcard_grade(db: State<'_, Db>, flashcard_id: i64, rating: i64) -> Result<String, String> {
+pub fn learning_flashcard_grade(
+    db: State<'_, Db>,
+    flashcard_id: i64,
+    rating: i64,
+) -> Result<String, String> {
     if !(1..=4).contains(&rating) {
         return Err("Invalid grade.".into());
     }
@@ -398,7 +449,13 @@ pub fn learning_flashcard_grade(db: State<'_, Db>, flashcard_id: i64, rating: i6
     let g = schedule::grade(&conn, flashcard_id, rating)?;
     let _ = mastery::update(&conn, g.subject_id, &g.skill, g.correct);
     profile::record_flashcard_review(&conn, g.subject_id)?;
-    crate::profile::record(&conn, "flashcard_grade", Some(g.subject_id), None, &serde_json::json!({ "rating": rating }));
+    crate::profile::record(
+        &conn,
+        "flashcard_grade",
+        Some(g.subject_id),
+        None,
+        &serde_json::json!({ "rating": rating }),
+    );
     Ok(g.due)
 }
 
@@ -436,8 +493,19 @@ pub fn learning_quiz_answer(
     .map_err(|e| e.to_string())?;
     let p_known = mastery::update(&conn, subject_id, skill.as_deref().unwrap_or(""), correct)?;
     profile::record_attempt(&conn, subject_id, correct, latency_ms.unwrap_or(0))?;
-    crate::profile::record(&conn, "quiz_answer", Some(subject_id), None, &serde_json::json!({ "correct": correct, "latency_ms": latency_ms.unwrap_or(0) }));
-    Ok(QuizResult { correct, answer_idx, explanation, p_known })
+    crate::profile::record(
+        &conn,
+        "quiz_answer",
+        Some(subject_id),
+        None,
+        &serde_json::json!({ "correct": correct, "latency_ms": latency_ms.unwrap_or(0) }),
+    );
+    Ok(QuizResult {
+        correct,
+        answer_idx,
+        explanation,
+        p_known,
+    })
 }
 
 /// The learner profile for a subject (pace + per-skill mastery) for the progress
@@ -477,7 +545,11 @@ pub struct TutorReply {
 }
 
 #[tauri::command]
-pub async fn learning_tutor_send(db: State<'_, Db>, subject_id: i64, message: String) -> Result<TutorReply, String> {
+pub async fn learning_tutor_send(
+    db: State<'_, Db>,
+    subject_id: i64,
+    message: String,
+) -> Result<TutorReply, String> {
     let message = message.trim().to_string();
     if message.is_empty() {
         return Err("Type a message first.".into());
@@ -491,7 +563,10 @@ pub async fn learning_tutor_send(db: State<'_, Db>, subject_id: i64, message: St
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         let subject = store::get_subject(&conn, subject_id)?.ok_or("Subject not found.")?;
         let mut profile_block = profile::snapshot_prompt(&conn, subject_id)?;
-        profile_block.push_str(&crate::profile::excerpt(&conn, crate::profile::LEARNER_FILE));
+        profile_block.push_str(&crate::profile::excerpt(
+            &conn,
+            crate::profile::LEARNER_FILE,
+        ));
         let hist = tutor::history(&conn, subject_id)?; // prior turns (before this message)
         (subject, profile_block, hist)
     };
@@ -500,14 +575,21 @@ pub async fn learning_tutor_send(db: State<'_, Db>, subject_id: i64, message: St
     let query = {
         // Deterministic follow-up rewrite: a short message borrows the previous
         // user turn for context — no extra LLM call on the common path.
-        let prev = hist.iter().rev().find(|m| m.role == "user").map(|m| m.content.clone());
+        let prev = hist
+            .iter()
+            .rev()
+            .find(|m| m.role == "user")
+            .map(|m| m.content.clone());
         match prev {
             Some(p) if message.chars().count() < 60 => format!("{p}\n{message}"),
             _ => message.clone(),
         }
     };
     let embedder = OllamaEmbedder::default();
-    let query_vec = embedder.available().then(|| embedder.embed_query(&query).ok()).flatten();
+    let query_vec = embedder
+        .available()
+        .then(|| embedder.embed_query(&query).ok())
+        .flatten();
     let retrieval = {
         let conn = db.0.lock().map_err(|e| e.to_string())?;
         retrieve::search(&conn, query_vec.as_deref(), subject_id, &query)
@@ -528,7 +610,14 @@ pub async fn learning_tutor_send(db: State<'_, Db>, subject_id: i64, message: St
             .hits
             .iter()
             .enumerate()
-            .map(|(i, h)| format!("[{}] {} — {}\n", i + 1, h.header, h.body.chars().take(200).collect::<String>()))
+            .map(|(i, h)| {
+                format!(
+                    "[{}] {} — {}\n",
+                    i + 1,
+                    h.header,
+                    h.body.chars().take(200).collect::<String>()
+                )
+            })
             .collect();
         let mut grade = crate::model::ModelRequest::grounded(format!(
             "Question: {query}\n\nExcerpts:\n{summaries}\nCan the question be answered from these excerpts alone? Reply with exactly SUFFICIENT or INSUFFICIENT."
@@ -561,7 +650,11 @@ pub async fn learning_tutor_send(db: State<'_, Db>, subject_id: i64, message: St
     let reply = reply?;
 
     let grounding = if web_path {
-        if retrieval.hits.is_empty() { "web" } else { "mixed" }
+        if retrieval.hits.is_empty() {
+            "web"
+        } else {
+            "mixed"
+        }
     } else if retrieval.hits.is_empty() {
         "none"
     } else {
@@ -574,8 +667,18 @@ pub async fn learning_tutor_send(db: State<'_, Db>, subject_id: i64, message: St
     tutor::add_with_grounding(&tx, subject_id, "user", &message, "local")?;
     tutor::add_with_grounding(&tx, subject_id, "assistant", &reply, grounding)?;
     tx.commit().map_err(|e| e.to_string())?;
-    crate::profile::record(&conn, "tutor_turn", Some(subject_id), None, &serde_json::json!({ "chars": reply.chars().count(), "grounding": grounding }));
-    Ok(TutorReply { reply, grounding: grounding.to_string(), sources })
+    crate::profile::record(
+        &conn,
+        "tutor_turn",
+        Some(subject_id),
+        None,
+        &serde_json::json!({ "chars": reply.chars().count(), "grounding": grounding }),
+    );
+    Ok(TutorReply {
+        reply,
+        grounding: grounding.to_string(),
+        sources,
+    })
 }
 
 // ---- L6: upload ingest (PDF → text; text/markdown are read in the frontend) ----
@@ -593,7 +696,9 @@ pub async fn learning_extract_pdf(bytes_b64: String) -> Result<String, String> {
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(bytes_b64.trim())
-        .map_err(|_| "That upload couldn't be decoded. Try the file again, or paste the text instead.")?;
+        .map_err(|_| {
+            "That upload couldn't be decoded. Try the file again, or paste the text instead."
+        })?;
     if bytes.len() > 25_000_000 {
         return Err("That PDF is too large (max 25 MB). Paste the relevant text instead.".into());
     }
@@ -615,7 +720,8 @@ mod command_tests {
              BEGIN SELECT RAISE(ABORT, 'forced index failure'); END;",
         )
         .unwrap();
-        let document = retrieve::prepare_document("Biology", "upload", "Cells have membranes.", None);
+        let document =
+            retrieve::prepare_document("Biology", "upload", "Cells have membranes.", None);
 
         let error = persist_subject(
             &mut conn,
@@ -627,8 +733,13 @@ mod command_tests {
         .unwrap_err();
         assert!(error.contains("forced index failure"));
         let subjects: i64 = conn
-            .query_row("SELECT COUNT(*) FROM learning_subjects", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM learning_subjects", [], |row| {
+                row.get(0)
+            })
             .unwrap();
-        assert_eq!(subjects, 0, "a failed index must not leave a ready-looking subject");
+        assert_eq!(
+            subjects, 0,
+            "a failed index must not leave a ready-looking subject"
+        );
     }
 }

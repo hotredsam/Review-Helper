@@ -73,9 +73,11 @@ impl ProjectContext {
     /// Assemble the bundle from the database for a project.
     pub fn assemble(conn: &Connection, project_id: i64) -> Result<ProjectContext, String> {
         let project_name: String = conn
-            .query_row("SELECT name FROM projects WHERE id = ?1", [project_id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT name FROM projects WHERE id = ?1",
+                [project_id],
+                |r| r.get(0),
+            )
             .map_err(|e| e.to_string())?;
 
         let (current_state, plan_body) = conn
@@ -175,7 +177,11 @@ impl ProjectContext {
             for d in &self.decisions {
                 // Backtick-delimit values so an injected instruction inside one
                 // is unambiguously data, not a directive.
-                s.push_str(&format!("- `{}`: `{}`", fence_safe(&d.topic), fence_safe(&d.choice)));
+                s.push_str(&format!(
+                    "- `{}`: `{}`",
+                    fence_safe(&d.topic),
+                    fence_safe(&d.choice)
+                ));
                 if let Some(r) = d.rationale.as_deref().filter(|r| !r.is_empty()) {
                     s.push_str(&format!(" — `{}`", safe_field(r, MAX_FIELD)));
                 }
@@ -201,13 +207,21 @@ impl ProjectContext {
             s.push_str("Not chosen yet.\n");
         } else {
             for st in &self.stack {
-                s.push_str(&format!("- `{}`: `{}`\n", fence_safe(&st.pane), fence_safe(&st.choice)));
+                s.push_str(&format!(
+                    "- `{}`: `{}`\n",
+                    fence_safe(&st.pane),
+                    fence_safe(&st.choice)
+                ));
             }
         }
 
         if let Some(body) = self.plan_body.as_deref().filter(|b| !b.trim().is_empty()) {
             s.push_str("\n### Current plan\n");
-            s.push_str(&truncate_marked(body.trim(), MAX_PLAN_BODY, "\n…[plan truncated]\n"));
+            s.push_str(&truncate_marked(
+                body.trim(),
+                MAX_PLAN_BODY,
+                "\n…[plan truncated]\n",
+            ));
             s.push('\n');
         }
 
@@ -228,8 +242,11 @@ mod tests {
     }
 
     fn new_project(conn: &Connection) -> i64 {
-        conn.execute("INSERT INTO projects (name, kind) VALUES ('Demo', 'new')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (name, kind) VALUES ('Demo', 'new')",
+            [],
+        )
+        .unwrap();
         conn.last_insert_rowid()
     }
 
@@ -276,7 +293,8 @@ mod tests {
         conn.execute(
             "INSERT INTO questions (project_id, text, status) VALUES (?1, 'still open', 'open')",
             [pid],
-        ).unwrap();
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO stack_selections (project_id, pane, choice) VALUES (?1, 'database', 'SQLite')",
             [pid],
@@ -311,8 +329,14 @@ mod tests {
             stack: vec![],
         };
         let prompt = ctx.to_prompt();
-        assert!(prompt.contains("[plan truncated]"), "truncation marker present");
-        assert!(prompt.len() < MAX_PLAN_BODY + 2_000, "prompt is bounded, not ~1MB");
+        assert!(
+            prompt.contains("[plan truncated]"),
+            "truncation marker present"
+        );
+        assert!(
+            prompt.len() < MAX_PLAN_BODY + 2_000,
+            "prompt is bounded, not ~1MB"
+        );
     }
 
     #[test]
@@ -327,7 +351,10 @@ mod tests {
         };
         let prompt = ctx.to_prompt();
         assert!(prompt.contains("phase two"), "short plan kept verbatim");
-        assert!(!prompt.contains("[plan truncated]"), "no marker when under the cap");
+        assert!(
+            !prompt.contains("[plan truncated]"),
+            "no marker when under the cap"
+        );
     }
 
     #[test]
