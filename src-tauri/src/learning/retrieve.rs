@@ -110,11 +110,14 @@ pub fn prepare_document(title: &str, kind: &str, text: &str, embedder: Option<&d
     }
 }
 
-/// SQL half: replace-by-title inside one transaction (cancel/rollback safe,
-/// FTS kept in sync by the triggers).
-pub fn store_document(conn: &Connection, subject_id: i64, doc: &PreparedDoc) -> Result<usize, String> {
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    if let Some(old_doc) = tx
+/// SQL rows for document storage. The caller owns the transaction boundary so
+/// subject creation and chunk/index persistence can commit atomically.
+pub(crate) fn store_document_rows(
+    conn: &Connection,
+    subject_id: i64,
+    doc: &PreparedDoc,
+) -> Result<usize, String> {
+    if let Some(old_doc) = conn
         .query_row(
             "SELECT id FROM learning_documents WHERE subject_id = ?1 AND title = ?2",
             params![subject_id, doc.title],
@@ -123,10 +126,12 @@ pub fn store_document(conn: &Connection, subject_id: i64, doc: &PreparedDoc) -> 
         .optional()
         .map_err(|e| e.to_string())?
     {
-        tx.execute("DELETE FROM learning_chunks WHERE document_id = ?1", [old_doc]).map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM learning_documents WHERE id = ?1", [old_doc]).map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM learning_chunks WHERE document_id = ?1", [old_doc])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM learning_documents WHERE id = ?1", [old_doc])
+            .map_err(|e| e.to_string())?;
     }
-    tx.execute(
+    conn.execute(
         "INSERT INTO learning_documents (subject_id, title, kind, char_count, embed_model) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             subject_id,
@@ -137,17 +142,29 @@ pub fn store_document(conn: &Connection, subject_id: i64, doc: &PreparedDoc) -> 
         ],
     )
     .map_err(|e| e.to_string())?;
-    let doc_id = tx.last_insert_rowid();
+    let doc_id = conn.last_insert_rowid();
     for (path, si, ci, header, body, blob) in &doc.chunks {
-        tx.execute(
+        conn.execute(
             "INSERT INTO learning_chunks (document_id, subject_id, section_path, section_idx, chunk_idx, header, body, embedding) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![doc_id, subject_id, path, si, ci, header, body, blob],
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())?;
     Ok(doc.chunks.len())
+}
+
+/// SQL half: replace-by-title inside one transaction (cancel/rollback safe,
+/// FTS kept in sync by the triggers).
+pub fn store_document(
+    conn: &Connection,
+    subject_id: i64,
+    doc: &PreparedDoc,
+) -> Result<usize, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let stored = store_document_rows(&tx, subject_id, doc)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(stored)
 }
 
 /// Convenience for tests and same-thread callers (embeds while holding the

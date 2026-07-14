@@ -42,6 +42,22 @@ impl LearningGate {
     }
 }
 
+fn persist_subject(
+    conn: &mut rusqlite::Connection,
+    title: &str,
+    source_kind: &str,
+    source: &str,
+    document: Option<&retrieve::PreparedDoc>,
+) -> Result<i64, String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let id = store::create_subject(&tx, title, source_kind, source)?;
+    if let Some(document) = document {
+        retrieve::store_document_rows(&tx, id, document)?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
 /// Create a study subject from a described goal (`describe`) or extracted upload
 /// text (`upload`). Validates the title and bounds the source text.
 #[tauri::command]
@@ -65,24 +81,22 @@ pub async fn subject_create(
         return Err("That material is enormous (over 2M characters). Split it and upload the part you're studying.".into());
     }
     let source: String = source_text.trim().to_string();
-    let id = {
-        let conn = db.0.lock().map_err(|e| e.to_string())?;
-        store::create_subject(&conn, title, &source_kind, &source)?
-    };
-    if source_kind == "upload" && !source.is_empty() {
+    let document = if source_kind == "upload" && !source.is_empty() {
         // Index for retrieval: chunk + embed lock-free, then one short
-        // transaction. Ollama down ⇒ keyword-only chunks (backfilled later).
+        // transaction with the subject row. Ollama down ⇒ keyword-only chunks
+        // (backfilled later), but a database error rolls everything back.
         let embedder = OllamaEmbedder::default();
-        let doc = retrieve::prepare_document(
+        Some(retrieve::prepare_document(
             title,
             "upload",
             &source,
             embedder.available().then_some(&embedder as &dyn Embedder),
-        );
-        let conn = db.0.lock().map_err(|e| e.to_string())?;
-        let _ = retrieve::store_document(&conn, id, &doc);
-    }
-    Ok(id)
+        ))
+    } else {
+        None
+    };
+    let mut conn = db.0.lock().map_err(|e| e.to_string())?;
+    persist_subject(&mut conn, title, &source_kind, &source, document.as_ref())
 }
 
 #[tauri::command]
@@ -584,4 +598,37 @@ pub async fn learning_extract_pdf(bytes_b64: String) -> Result<String, String> {
         return Err("That PDF is too large (max 25 MB). Paste the relevant text instead.".into());
     }
     super::ingest::extract_pdf(&bytes)
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+    use crate::db::init_connection;
+
+    #[test]
+    fn upload_creation_rolls_back_when_index_storage_fails() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        init_connection(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_learning_document
+             BEFORE INSERT ON learning_documents
+             BEGIN SELECT RAISE(ABORT, 'forced index failure'); END;",
+        )
+        .unwrap();
+        let document = retrieve::prepare_document("Biology", "upload", "Cells have membranes.", None);
+
+        let error = persist_subject(
+            &mut conn,
+            "Biology",
+            "upload",
+            "Cells have membranes.",
+            Some(&document),
+        )
+        .unwrap_err();
+        assert!(error.contains("forced index failure"));
+        let subjects: i64 = conn
+            .query_row("SELECT COUNT(*) FROM learning_subjects", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(subjects, 0, "a failed index must not leave a ready-looking subject");
+    }
 }
