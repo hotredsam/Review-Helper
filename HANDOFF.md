@@ -31,6 +31,7 @@ phases.
 ```sh
 npm ci
 npm run tauri dev
+npm run qa:layout        # with `npm run dev` already running on port 1420
 
 npm test
 npm run build

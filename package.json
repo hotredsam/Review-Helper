@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    "qa:layout": "node scripts/verify-layout.mjs",
     "export:design": "node scripts/export-design.mjs"
   },
   "dependencies": {

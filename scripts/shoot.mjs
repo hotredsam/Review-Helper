@@ -5,7 +5,10 @@ import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 
 const OUT = process.argv[2] || "docs/ui-shots";
-const PANES = (process.argv[3] || "overview,understand,grill,chat,stack,decisions,inbox,plan,palette,learn").split(",");
+const PANES = (
+  process.argv[3] ||
+  "overview,understand,grill,chat,stack,decisions,inbox,plan,palette,settings,learn,learn-intake,learn-plan,learn-study"
+).split(",");
 const THEMES = (process.argv[4] || "light,dark").split(",");
 const BASE = "http://localhost:1420/preview.html";
 
