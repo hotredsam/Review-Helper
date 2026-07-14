@@ -13,13 +13,23 @@ const ctrl = vi.hoisted(() => ({
     ],
     file_deletions: [".planning/phases/phase-03-old.md"],
   } as any,
-  result: { files_pushed: 4, issues_applied: 2, files_deleted: 1, failures: [] as string[] },
+  result: {
+    operation_id: "sync-test",
+    status: "completed",
+    files_pushed: 4,
+    issues_applied: 2,
+    files_deleted: 1,
+    failures: [] as string[],
+    recovery: "Sync completed; no recovery is required.",
+  },
+  operation: null as any,
 }));
 
 vi.mock("../api/sync", () => ({
   syncPushPlanning: vi.fn(async () => 4),
   syncMainPreview: vi.fn(async () => ctrl.preview),
   syncMainApply: vi.fn(async () => ctrl.result),
+  syncLastOperation: vi.fn(async () => ctrl.operation),
 }));
 
 import { SyncPanel } from "../components/SyncPanel";
@@ -29,7 +39,16 @@ const project = (over: Partial<any> = {}) => ({ id: 1, github_repo_url: "https:/
 
 beforeEach(() => {
   vi.clearAllMocks();
-  ctrl.result = { files_pushed: 4, issues_applied: 2, files_deleted: 1, failures: [] };
+  ctrl.result = {
+    operation_id: "sync-test",
+    status: "completed",
+    files_pushed: 4,
+    issues_applied: 2,
+    files_deleted: 1,
+    failures: [],
+    recovery: "Sync completed; no recovery is required.",
+  };
+  ctrl.operation = null;
 });
 
 describe("SyncPanel", () => {
@@ -75,14 +94,29 @@ describe("SyncPanel", () => {
     expect(screen.queryByRole("button", { name: /Confirm: push to main/i })).toBeNull();
   });
 
-  it("keeps the preview visible and reports partial failures", async () => {
-    ctrl.result = { files_pushed: 4, issues_applied: 1, files_deleted: 0, failures: ["close #9: 403"] };
+  it("consumes the preview and reports a recoverable partial failure", async () => {
+    ctrl.result = {
+      operation_id: "sync-partial",
+      status: "partial",
+      files_pushed: 0,
+      issues_applied: 1,
+      files_deleted: 0,
+      failures: ["close #9: 403"],
+      recovery: "Generate a new preview.",
+    };
+    ctrl.operation = {
+      operation_id: "sync-partial",
+      status: "partial",
+      issues_applied: 1,
+      issue_actions_total: 2,
+      files_committed: false,
+    };
     const user = userEvent.setup();
     render(<SyncPanel project={project()} />);
     await user.click(screen.getByRole("button", { name: /Preview push to main/i }));
     await user.click(await screen.findByRole("button", { name: /Confirm: push to main/i }));
     expect(await screen.findByText(/Some steps failed: close #9: 403/i)).toBeTruthy();
-    // Preview not cleared on failure.
-    expect(screen.getByText(/Issue changes \(2\)/i)).toBeTruthy();
+    expect(screen.queryByText(/Issue changes \(2\)/i)).toBeNull();
+    expect(screen.getByText(/Generate a fresh preview to reconcile safely/i)).toBeTruthy();
   });
 });

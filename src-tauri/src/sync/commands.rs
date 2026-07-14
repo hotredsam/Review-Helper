@@ -4,8 +4,8 @@
 use tauri::State;
 
 use super::{
-    apply_main_sync, package, preview_main_sync, push_planning_branch, PackageFile, SyncPreview,
-    SyncPreviewStore, SyncResult,
+    apply_main_sync, last_sync_operation, package, preview_main_sync, push_planning_branch,
+    PackageFile, SyncOperation, SyncPreview, SyncPreviewStore, SyncResult,
 };
 use crate::db::Db;
 
@@ -46,4 +46,14 @@ pub async fn sync_main_apply(
     preview_id: String,
 ) -> Result<SyncResult, String> {
     apply_main_sync(db.inner(), previews.inner(), project_id, &preview_id)
+}
+
+/// The durable status of the latest sync attempt for recovery after an app
+/// restart, network failure, or partially completed issue reconciliation.
+#[tauri::command]
+pub fn sync_last_operation(
+    db: State<'_, Db>,
+    project_id: i64,
+) -> Result<Option<SyncOperation>, String> {
+    last_sync_operation(db.inner(), project_id)
 }

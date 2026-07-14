@@ -299,6 +299,136 @@ pub fn put_file(
     Ok(())
 }
 
+fn git_tree_entry(path: &str, sha: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "path": path,
+        "mode": "100644",
+        "type": "blob",
+        "sha": sha,
+    })
+}
+
+/// Commit a set of file updates and deletions with one atomic branch-ref move.
+/// Blob/tree/commit objects may be created before the final PATCH, but the
+/// repository branch remains unchanged unless every entry is ready and the
+/// expected head is still current.
+pub fn commit_files_atomically(
+    owner: &str,
+    repo: &str,
+    branch: &str,
+    expected_head: &str,
+    files: &[(String, String)],
+    deletions: &[String],
+    message: &str,
+) -> Result<(), String> {
+    if branch_head_sha(owner, repo, branch)? != expected_head {
+        return Err("The GitHub branch changed before the atomic commit. Generate a new preview.".into());
+    }
+    let auth = token()?;
+    let client = http_client()?;
+    let commit_resp = client
+        .get(format!(
+            "{API}/repos/{owner}/{repo}/git/commits/{expected_head}"
+        ))
+        .bearer_auth(&auth)
+        .header("Accept", ACCEPT)
+        .header("X-GitHub-Api-Version", API_VERSION)
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !commit_resp.status().is_success() {
+        return Err(status_error(commit_resp.status()));
+    }
+    let commit_json: serde_json::Value = commit_resp.json().map_err(|e| e.to_string())?;
+    let base_tree = commit_json
+        .get("tree")
+        .and_then(|tree| tree.get("sha"))
+        .and_then(serde_json::Value::as_str)
+        .ok_or("GitHub did not return the base tree for the previewed commit.")?;
+
+    let mut entries = Vec::with_capacity(files.len() + deletions.len());
+    for (path, content) in files {
+        let response = client
+            .post(format!("{API}/repos/{owner}/{repo}/git/blobs"))
+            .bearer_auth(&auth)
+            .header("Accept", ACCEPT)
+            .header("X-GitHub-Api-Version", API_VERSION)
+            .json(&serde_json::json!({ "content": content, "encoding": "utf-8" }))
+            .send()
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(status_error(response.status()));
+        }
+        let body: serde_json::Value = response.json().map_err(|e| e.to_string())?;
+        let sha = body
+            .get("sha")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("GitHub created a blob but returned no identifier.")?;
+        entries.push(git_tree_entry(path, Some(sha)));
+    }
+    entries.extend(
+        deletions
+            .iter()
+            .map(|path| git_tree_entry(path, None)),
+    );
+
+    let tree_resp = client
+        .post(format!("{API}/repos/{owner}/{repo}/git/trees"))
+        .bearer_auth(&auth)
+        .header("Accept", ACCEPT)
+        .header("X-GitHub-Api-Version", API_VERSION)
+        .json(&serde_json::json!({ "base_tree": base_tree, "tree": entries }))
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !tree_resp.status().is_success() {
+        return Err(status_error(tree_resp.status()));
+    }
+    let tree_json: serde_json::Value = tree_resp.json().map_err(|e| e.to_string())?;
+    let tree_sha = tree_json
+        .get("sha")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("GitHub created a tree but returned no identifier.")?;
+
+    let new_commit_resp = client
+        .post(format!("{API}/repos/{owner}/{repo}/git/commits"))
+        .bearer_auth(&auth)
+        .header("Accept", ACCEPT)
+        .header("X-GitHub-Api-Version", API_VERSION)
+        .json(&serde_json::json!({
+            "message": message,
+            "tree": tree_sha,
+            "parents": [expected_head],
+        }))
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !new_commit_resp.status().is_success() {
+        return Err(status_error(new_commit_resp.status()));
+    }
+    let new_commit: serde_json::Value = new_commit_resp.json().map_err(|e| e.to_string())?;
+    let new_commit_sha = new_commit
+        .get("sha")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("GitHub created a commit but returned no identifier.")?;
+
+    let update_resp = client
+        .patch(format!(
+            "{API}/repos/{owner}/{repo}/git/refs/heads/{}",
+            enc_path(branch)
+        ))
+        .bearer_auth(&auth)
+        .header("Accept", ACCEPT)
+        .header("X-GitHub-Api-Version", API_VERSION)
+        .json(&serde_json::json!({ "sha": new_commit_sha, "force": false }))
+        .send()
+        .map_err(|e| e.to_string())?;
+    if matches!(update_resp.status().as_u16(), 409 | 422) {
+        return Err("The GitHub branch changed before the atomic commit could land. Generate a new preview.".into());
+    }
+    if !update_resp.status().is_success() {
+        return Err(status_error(update_resp.status()));
+    }
+    Ok(())
+}
+
 /// A GitHub issue (subset) for reconciliation.
 #[derive(Debug, Clone)]
 pub struct GhIssue {
@@ -457,6 +587,15 @@ mod tests {
         assert_eq!(b64encode(b"fo"), "Zm8=");
         assert_eq!(b64encode(b"foo"), "Zm9v");
         assert_eq!(b64encode(b"hello"), "aGVsbG8=");
+    }
+
+    #[test]
+    fn atomic_tree_deletion_uses_a_null_sha() {
+        let deletion = git_tree_entry(".planning/phases/old.md", None);
+        assert_eq!(deletion["path"], ".planning/phases/old.md");
+        assert_eq!(deletion["mode"], "100644");
+        assert_eq!(deletion["type"], "blob");
+        assert!(deletion["sha"].is_null());
     }
 
     fn gh_token() -> Option<String> {

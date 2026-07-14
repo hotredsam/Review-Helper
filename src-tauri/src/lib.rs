@@ -109,6 +109,7 @@ pub fn run() {
             sync::commands::sync_push_planning,
             sync::commands::sync_main_preview,
             sync::commands::sync_main_apply,
+            sync::commands::sync_last_operation,
             assess::commands::assess_project,
             assess::commands::get_assessment,
             cards::commands::cards_list,

@@ -1,6 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GitBranch, Trash2 } from "lucide-react";
-import { syncPushPlanning, syncMainPreview, syncMainApply, type SyncPreview } from "../api/sync";
+import {
+  syncPushPlanning,
+  syncMainPreview,
+  syncMainApply,
+  syncLastOperation,
+  type SyncOperation,
+  type SyncPreview,
+} from "../api/sync";
 import type { Project } from "../api/projects";
 
 /**
@@ -15,6 +22,22 @@ export function SyncPanel({ project }: { project: Project }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastOperation, setLastOperation] = useState<SyncOperation | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void syncLastOperation(id)
+      .then((operation) => {
+        if (active) setLastOperation(operation);
+      })
+      .catch(() => {
+        // The primary preview/apply errors remain actionable; a missing history
+        // record should not disable sync controls.
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
 
   // A preview belongs to exactly one project. If this instance is ever reused
   // across a project switch, drop everything before rendering a stale confirm.
@@ -95,6 +118,14 @@ export function SyncPanel({ project }: { project: Project }) {
         </p>
       )}
 
+      {lastOperation && lastOperation.status !== "completed" && (
+        <p className="text-sm text-warning" role="status">
+          Previous sync {lastOperation.operation_id} is {lastOperation.status.replace("_", " ")}: {lastOperation.issues_applied} of{" "}
+          {lastOperation.issue_actions_total} issue actions completed; planning files were
+          {lastOperation.files_committed ? " committed" : " not committed"}. Generate a fresh preview to reconcile safely.
+        </p>
+      )}
+
       {preview && (
         <div className="space-y-3 rounded-md border border-border bg-surface-2 p-3">
           <div>
@@ -137,14 +168,14 @@ export function SyncPanel({ project }: { project: Project }) {
             onClick={() =>
               void run("apply", async () => {
                 const r = await syncMainApply(id, preview);
+                setPreview(null); // one-use authorization is consumed on every apply attempt
+                setLastOperation(await syncLastOperation(id));
                 if (r.failures.length === 0) {
-                  setPreview(null);
                   setMsg(
                     `Pushed ${r.files_pushed} files, synced ${r.issues_applied} issue(s), removed ${r.files_deleted} stale file(s).`,
                   );
                 } else {
-                  // Keep the preview visible on partial failure.
-                  setError(`Some steps failed: ${r.failures.join("; ")}`);
+                  setError(`Some steps failed: ${r.failures.join("; ")} ${r.recovery}`);
                   setMsg(`Partial: ${r.files_pushed} pushed, ${r.issues_applied} issues, ${r.files_deleted} deleted.`);
                 }
               })

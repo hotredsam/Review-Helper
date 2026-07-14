@@ -4,7 +4,7 @@
 //! pure package renderer; T2–T4 add the GitHub writes.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub mod commands;
 pub mod issues;
@@ -292,14 +292,15 @@ impl SyncPreviewStore {
     }
 }
 
-fn new_preview_id() -> Result<String, String> {
+fn secure_id(prefix: &str) -> Result<String, String> {
     use std::io::Read;
 
     let mut bytes = [0u8; 32];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
         .map_err(|e| format!("Could not create a secure sync preview id: {e}"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    let random: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("{prefix}_{random}"))
 }
 
 fn valid_planning_deletion(path: &str) -> bool {
@@ -354,10 +355,60 @@ fn remote_preview(
 /// The outcome of an applied sync (partial-success aware).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SyncResult {
+    pub operation_id: String,
+    pub status: String,
     pub files_pushed: usize,
     pub issues_applied: usize,
     pub files_deleted: usize,
     pub failures: Vec<String>,
+    pub recovery: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SyncOperation {
+    pub operation_id: String,
+    pub project_id: i64,
+    pub repository: String,
+    pub branch: String,
+    pub plan_version: i64,
+    pub status: String,
+    pub issue_actions_total: usize,
+    pub next_issue_index: usize,
+    pub issues_applied: usize,
+    pub files_total: usize,
+    pub deletions_total: usize,
+    pub files_committed: bool,
+    pub failures: Vec<String>,
+    pub started_at_unix: u64,
+    pub updated_at_unix: u64,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn operation_key(project_id: i64) -> String {
+    format!("sync.operation.{project_id}")
+}
+
+fn save_operation(db: &crate::db::Db, operation: &mut SyncOperation) -> Result<(), String> {
+    operation.updated_at_unix = unix_now();
+    let json = serde_json::to_string(operation).map_err(|e| e.to_string())?;
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    crate::settings::set(&conn, &operation_key(operation.project_id), &json)
+}
+
+pub fn last_sync_operation(
+    db: &crate::db::Db,
+    project_id: i64,
+) -> Result<Option<SyncOperation>, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    crate::settings::get(&conn, &operation_key(project_id))?
+        .map(|json| serde_json::from_str(&json).map_err(|e| e.to_string()))
+        .transpose()
 }
 
 /// Read-only preview of the push-to-main: issue reconciliation + the stale
@@ -389,7 +440,7 @@ pub fn preview_main_sync(
     }
 
     let view = SyncPreview {
-        preview_id: new_preview_id()?,
+        preview_id: secure_id("preview")?,
         project_id,
         expires_in_seconds: PREVIEW_TTL.as_secs(),
         issue_actions,
@@ -460,23 +511,41 @@ pub fn apply_main_sync(
         return Err("GitHub changed after this preview. Generate and confirm a new preview.".into());
     }
 
+    let started_at_unix = unix_now();
+    let mut operation = SyncOperation {
+        operation_id: secure_id("sync")?,
+        project_id,
+        repository: format!("{owner}/{repo}"),
+        branch: default_branch.clone(),
+        plan_version: version,
+        status: "in_progress".into(),
+        issue_actions_total: preview.view.issue_actions.len(),
+        next_issue_index: 0,
+        issues_applied: 0,
+        files_total: files.len(),
+        deletions_total: preview.view.file_deletions.len(),
+        files_committed: false,
+        failures: vec![],
+        started_at_unix,
+        updated_at_unix: started_at_unix,
+    };
+    // The journal must exist before the first remote mutation.
+    save_operation(db, &mut operation)?;
+
     let mut failures = Vec::new();
 
-    // 1. Push the package docs (create/update — non-destructive).
-    let mut files_pushed = 0;
-    for f in &files {
-        let sha = crate::github::api::file_sha(&owner, &repo, &f.path, &default_branch)?;
-        match crate::github::api::put_file(&owner, &repo, &f.path, &f.content, &format!("Review Helper: sync {}", f.path), &default_branch, sha.as_deref()) {
-            Ok(()) => files_pushed += 1,
-            Err(e) => failures.push(format!("push {}: {e}", f.path)),
-        }
-    }
-
-    // 2. Replay the confirmed issue actions; record numbers atomically after.
+    // Apply issue actions first. Each action is idempotent or marker-addressable,
+    // and progress is journaled before and after the network call. Planning files
+    // do not move until every issue action succeeds.
     let mut recorded: Vec<(String, u64)> = Vec::new();
     let mut issues_applied = 0;
-    for a in &preview.view.issue_actions {
-        match a {
+    for (index, action) in preview.view.issue_actions.iter().enumerate() {
+        operation.next_issue_index = index;
+        if let Err(error) = save_operation(db, &mut operation) {
+            failures.push(format!("journal before issue action {}: {error}", index + 1));
+            break;
+        }
+        match action {
             IssueAction::Create { marker, title, body, state, labels } => {
                 let lab: Vec<&str> = labels.iter().map(String::as_str).collect();
                 match crate::github::api::create_issue(&owner, &repo, title, body, &lab) {
@@ -514,6 +583,13 @@ pub fn apply_main_sync(
                 }
             }
         }
+        operation.next_issue_index = index + 1;
+        operation.issues_applied = issues_applied;
+        operation.failures = failures.clone();
+        if let Err(error) = save_operation(db, &mut operation) {
+            failures.push(format!("journal after issue action {}: {error}", index + 1));
+            break;
+        }
     }
     if !recorded.is_empty() {
         // Re-acquire the lock only for this short write — never held during the
@@ -530,22 +606,59 @@ pub fn apply_main_sync(
         tx.commit().map_err(|e| e.to_string())?;
     }
 
-    // 3. Delete exactly the previewed-and-confirmed stale files.
+    // Land all planning file updates and stale-file deletions in one Git commit
+    // and one non-force ref move. A failure leaves the branch entirely unchanged.
+    let mut files_pushed = 0;
     let mut files_deleted = 0;
-    for path in &preview.view.file_deletions {
-        match crate::github::api::file_sha(&owner, &repo, path, &default_branch)? {
-            Some(sha) => match crate::github::api::delete_file(&owner, &repo, path, &sha, &format!("Review Helper: remove stale {path}"), &default_branch) {
-                Ok(()) => files_deleted += 1,
-                Err(e) => failures.push(format!("delete {path}: {e}")),
-            },
-            // The preview saw this file, but it's gone now (concurrent change or
-            // a prior partial apply). The end state is correct, but surface it
-            // rather than silently counting a delete that didn't happen.
-            None => failures.push(format!("delete {path}: already absent on GitHub, skipped")),
+    if failures.is_empty() {
+        let file_payload: Vec<(String, String)> = files
+            .iter()
+            .map(|file| (file.path.clone(), file.content.clone()))
+            .collect();
+        match crate::github::api::commit_files_atomically(
+            &owner,
+            &repo,
+            &default_branch,
+            &preview.branch_head,
+            &file_payload,
+            &preview.view.file_deletions,
+            "Review Helper: sync planning package",
+        ) {
+            Ok(()) => {
+                files_pushed = files.len();
+                files_deleted = preview.view.file_deletions.len();
+                operation.files_committed = true;
+            }
+            Err(error) => failures.push(format!("atomic planning commit: {error}")),
         }
     }
 
-    Ok(SyncResult { files_pushed, issues_applied, files_deleted, failures })
+    operation.status = if failures.is_empty() {
+        "completed".into()
+    } else {
+        "partial".into()
+    };
+    operation.issues_applied = issues_applied;
+    operation.failures = failures.clone();
+    if let Err(error) = save_operation(db, &mut operation) {
+        failures.push(format!("finalize sync journal: {error}"));
+        operation.status = "partial".into();
+    }
+    let recovery = if failures.is_empty() {
+        "Sync completed; no recovery is required.".to_string()
+    } else {
+        "Generate a new preview. Review Helper will reconcile marker-owned issues and will only move planning files in one atomic commit after the remaining issue actions succeed.".to_string()
+    };
+
+    Ok(SyncResult {
+        operation_id: operation.operation_id,
+        status: operation.status,
+        files_pushed,
+        issues_applied,
+        files_deleted,
+        failures,
+        recovery,
+    })
 }
 
 fn render_claude_md(project_name: &str, plan: &PlanView) -> String {
@@ -685,5 +798,30 @@ mod tests {
         ] {
             assert!(!valid_planning_deletion(bad), "accepted {bad}");
         }
+    }
+
+    #[test]
+    fn sync_operation_journal_round_trips_in_durable_settings() {
+        let db = crate::db::Db(std::sync::Mutex::new(db()));
+        let mut operation = SyncOperation {
+            operation_id: "sync-test".into(),
+            project_id: 7,
+            repository: "owner/repo".into(),
+            branch: "main".into(),
+            plan_version: 3,
+            status: "partial".into(),
+            issue_actions_total: 4,
+            next_issue_index: 2,
+            issues_applied: 2,
+            files_total: 5,
+            deletions_total: 1,
+            files_committed: false,
+            failures: vec!["network unavailable".into()],
+            started_at_unix: 1,
+            updated_at_unix: 1,
+        };
+        save_operation(&db, &mut operation).unwrap();
+        assert_eq!(last_sync_operation(&db, 7).unwrap(), Some(operation));
+        assert!(last_sync_operation(&db, 8).unwrap().is_none());
     }
 }
